@@ -23,6 +23,7 @@ from app.memory.contracts import MemoryRecord
 from app.memory.text import overlap
 
 CANDIDATE_MIN = 0.42
+CANDIDATE_MIN_LLM = 0.25   # the LLM chooses among weaker candidates; rules alone need stronger ones
 CLEAR_WIN = 0.55
 CLEAR_MARGIN = 0.12
 
@@ -98,12 +99,17 @@ def resolve(
             return ForgetResolution("ambiguous", options=[r.memory_id for r in used], method="recently_used")
         return ForgetResolution("none", method="no_referent")
 
-    scored = [(s, r) for s, r in _score(engine, phrase, records) if s >= CANDIDATE_MIN][:8]
-    if not scored:
+    all_scored = _score(engine, phrase, records)
+    if llm is not None:
+        llm_scored = [(s, r) for s, r in all_scored if s >= CANDIDATE_MIN_LLM][:8]
+    else:
+        llm_scored = []
+    scored = [(s, r) for s, r in all_scored if s >= CANDIDATE_MIN][:8]
+    if not scored and not llm_scored:
         return ForgetResolution("none", method="semantic")
 
-    if llm is not None:
-        aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(scored)}
+    if llm is not None and llm_scored:
+        aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(llm_scored)}
         listing = "\n".join(f"{a}: {r.value}" for a, r in aliases.items())
         try:
             out = structured_call(
@@ -116,13 +122,15 @@ def resolve(
             if out.scope == "none":
                 return ForgetResolution("none", method="llm")
             if out.scope == "ambiguous" or not ids:
-                return ForgetResolution("ambiguous", options=[r.memory_id for _, r in scored[:4]], method="llm")
+                return ForgetResolution("ambiguous", options=[r.memory_id for _, r in llm_scored[:4]], method="llm")
             if out.scope == "specific" and len(ids) > 1:
                 return ForgetResolution("ambiguous", options=ids, method="llm")
             return ForgetResolution("targets", ids, method="llm")
         except LLMError:
             pass  # degrade to deterministic rules below; never delete on a guess
 
+    if not scored:
+        return ForgetResolution("none", method="semantic")
     top = scored[0][0]
     if group:
         ids = [r.memory_id for s, r in scored if s >= max(CANDIDATE_MIN, top - 0.2)]

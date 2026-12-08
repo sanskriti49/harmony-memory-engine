@@ -131,7 +131,8 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
         picks = [idx] if idx is not None else None
     if picks is None:
         intent = classify(c.text)
-        if intent.intent != "chat" or pending.get("asks", 0) + 1 >= MAX_CLARIFY_ASKS:
+        moved_on = intent.intent != "chat" or c.text.strip().endswith("?") or len(c.text.split()) > 6
+        if moved_on or pending.get("asks", 0) + 1 >= MAX_CLARIFY_ASKS:
             # The user moved on: drop the question, delete nothing, handle the new message.
             c.scratch["intent"] = intent
             c.scratch["clarify_abandoned"] = True
