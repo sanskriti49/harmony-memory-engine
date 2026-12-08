@@ -19,12 +19,14 @@ class OpenAICompatibleProvider:
         timeout_s: float = 30.0,
         max_retries: int = 2,
         name: str = "openai_compatible",
+        max_retry_wait_s: float = 30.0,
     ) -> None:
         if not model:
             raise ValueError("LLM model must be configured (LLM_MODEL).")
         self.name = name
         self.model = model
         self.max_retries = max_retries
+        self.max_retry_wait_s = max_retry_wait_s
         self.usage = LLMUsage()
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
@@ -75,6 +77,15 @@ class OpenAICompatibleProvider:
                 last = LLMUnavailableError(f"HTTP {resp.status_code}: {resp.text[:200]}")
                 if resp.status_code in (400, 401, 403, 404):
                     break  # not retryable
+                if resp.status_code == 429 and attempt < self.max_retries:
+                    try:
+                        wait = float(resp.headers.get("retry-after", "2"))
+                    except ValueError:
+                        wait = 2.0
+                    if wait > self.max_retry_wait_s:
+                        break  # do not block a request for longer than the budget
+                    time.sleep(wait + 0.25)
+                    continue
             if attempt < self.max_retries:
                 time.sleep(min(8.0, 1.5 * (2**attempt)))
         self.usage.record_failure(purpose)

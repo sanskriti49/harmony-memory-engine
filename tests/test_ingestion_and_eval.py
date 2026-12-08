@@ -17,7 +17,7 @@ class _NoOpEngine:
     def __init__(self, repo: SQLiteMemoryRepository) -> None:
         self.repo = repo
 
-    def retrieve(self, user_id: str, query: str, k: int = 5) -> list[RetrievalResult]:
+    def retrieve(self, user_id: str, query: str, k: int = 5, now=None) -> list[RetrievalResult]:
         return [RetrievalResult(memory=m, score=1.0) for m in self.repo.list_memories(user_id)[:k]]
 
     def process_conversation(self, conversation: ConversationRecord) -> None:

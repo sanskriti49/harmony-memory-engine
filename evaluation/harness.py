@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
@@ -18,8 +19,10 @@ from evaluation.metrics import latency_percentiles
 class MemoryEngineProtocol(Protocol):
     """Interface that future memory engine implementations must satisfy for evaluation."""
 
-    def retrieve(self, user_id: str, query: str, k: int = 5) -> list[RetrievalResult]:
-        """Retrieve top-k relevant memories for user_id before processing a turn."""
+    def retrieve(
+        self, user_id: str, query: str, k: int = 5, now: Optional[datetime] = None
+    ) -> list[RetrievalResult]:
+        """Retrieve relevant memories for user_id before processing a turn, as of `now`."""
         ...
 
     def process_conversation(self, conversation: ConversationRecord) -> None:
@@ -78,12 +81,14 @@ class ReplayHarness:
                 "",
             )
             t0 = time.perf_counter()
-            retrieved = self.engine.retrieve(conv.user_id, first_user_msg, k=k)
+            # Retrieval happens BEFORE this conversation is processed and as of its
+            # start time, so no information from this or later conversations leaks in.
+            retrieved = self.engine.retrieve(conv.user_id, first_user_msg, k=k, now=conv.started_at)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             latencies.append(elapsed_ms)
 
             self.engine.process_conversation(conv)
-            active = self.repo.list_memories(conv.user_id)
+            active = self.repo.list_memories(conv.user_id, now=conv.started_at)
 
             steps.append(
                 ConversationStepSnapshot(

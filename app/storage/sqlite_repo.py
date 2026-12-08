@@ -831,7 +831,10 @@ class SQLiteMemoryRepository:
                 if existing is not None:
                     if existing["user_id"] != user_id:
                         raise MemoryNotFoundError("Message id belongs to another user.")
-                    return dict(existing)
+                    out = dict(existing)
+                    out["observed_at"] = _from_iso(out["observed_at"])
+                    out["existing"] = True
+                    return out
             if idx is None:
                 row = conn.execute(
                     "SELECT COALESCE(MAX(idx), -1) + 1 AS n FROM messages WHERE thread_id = ?;",
@@ -846,9 +849,10 @@ class SQLiteMemoryRepository:
                 """,
                 (mid, thread_id, user_id, idx, role, content, _to_iso_us(observed_at)),
             )
-            return dict(
-                conn.execute("SELECT * FROM messages WHERE message_id = ?;", (mid,)).fetchone()
-            )
+            out = dict(conn.execute("SELECT * FROM messages WHERE message_id = ?;", (mid,)).fetchone())
+            out["observed_at"] = _from_iso(out["observed_at"])
+            out["existing"] = False
+            return out
 
     def get_message(self, user_id: str, message_id: str) -> Optional[dict[str, Any]]:
         with self._connect() as conn:

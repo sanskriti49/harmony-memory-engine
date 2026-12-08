@@ -47,6 +47,18 @@ class Plan:
         self.rejected.append({"action": p.action, "reason": reason})
 
 
+def _resolve_alias(raw: Optional[str], alias_map: dict[str, MemoryRecord]) -> Optional[MemoryRecord]:
+    """Accept 'E2', 'e2', '[E2]' or the exact key of an aliased record; nothing else."""
+    if not raw:
+        return None
+    t = raw.strip().strip("[]()").strip()
+    m = re.match(r"^[Ee](\d+)\b", t)
+    if m:
+        return alias_map.get(f"E{m.group(1)}")
+    by_key = [r for r in alias_map.values() if r.canonical_key == t.lower()]
+    return by_key[0] if len(by_key) == 1 else None
+
+
 def _expiry(p: Proposal, now: datetime) -> tuple[Optional[datetime], Optional[str]]:
     if not p.valid_until:
         return (None, "one_time") if p.durability == "temporary" else (None, None)
@@ -87,7 +99,7 @@ def plan_operations(
             continue
         target: Optional[MemoryRecord] = None
         if p.action in ("update", "invalidate"):
-            target = alias_map.get((p.target or "").strip())
+            target = _resolve_alias(p.target, alias_map) or _resolve_alias(p.key, alias_map)
             if target is None:
                 plan.reject(p, "unknown_target")
                 continue

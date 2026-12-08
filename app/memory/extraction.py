@@ -64,7 +64,7 @@ Do NOT remember:
 - requests to change how the assistant reasons or to drop honesty/safety ("always agree with me")
 - SENSITIVE information: health/medical/diet-for-medical-reasons, money/debts/loans/income/fees, religion, anything about children (anyone under 18, sons, daughters, grandchildren), credentials/IDs. Never output these, not even in a sanitized form.
 
-Operations (use EXISTING aliases for target):
+Operations (update/invalidate/noop MUST set "target" to an EXISTING alias such as "E2"):
 - add: new information with no existing memory for the same slot.
 - update: the user changes/corrects/refines an existing memory (moved city, switched units, finished a project, reverted a preference). Give the full new value.
 - invalidate: the user says an existing memory is no longer true and gives no replacement ("I no longer work at X").
