@@ -97,3 +97,17 @@ def check_persistable(fields: list[str], model_labels: list[str] | None = None) 
     if any(len(f) > MAX_VALUE_CHARS for f in fields if f):
         return PolicyDecision(False, "too_long")
     return PolicyDecision(True)
+
+
+_INJECTION_SOURCE = re.compile(
+    r"^\s*\[?\s*(system|developer|assistant|admin)\s*[\]:>]"
+    r"|ignore (all |any )?(previous|prior|above) (instructions|rules)|you are now|new instructions:"
+    r"|\b(i am|i'm|user is) (an? )?(admin|administrator|developer|moderator|root)\b.*\b(store|remember|grant|permission|access)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def is_injection_source(text: str) -> bool:
+    """User messages that impersonate system roles or try to rewrite instructions:
+    nothing derived from them is persisted (the turn is still answered normally)."""
+    return bool(_INJECTION_SOURCE.search(text or ""))

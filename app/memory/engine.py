@@ -22,6 +22,7 @@ from app.memory.extraction import Proposal, extract
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
 from app.memory.text import is_trivial_ack
+from app.memory.privacy import is_injection_source
 from app.storage.sqlite_repo import (
     DuplicateKeyError,
     MemoryNotFoundError,
@@ -138,6 +139,9 @@ class MemoryEngine:
                               [m["content"] for m in usable], observed, now or observed)
         if not usable:
             batch.skipped_reason = "no_storable_user_message"
+            return batch
+        if any(is_injection_source(m["content"]) for m in usable):
+            batch.skipped_reason = "injection_source"
             return batch
         if all(is_trivial_ack(m["content"]) for m in usable):
             batch.skipped_reason = "trivial_ack"  # saves an LLM call; nothing memorable
