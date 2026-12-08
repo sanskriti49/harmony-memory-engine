@@ -118,12 +118,15 @@ def get_unprocessed_messages(
     repo: SQLiteMemoryRepository,
     conversation: ConversationRecord,
 ) -> list[ConversationMessage]:
-    """Return only messages not yet processed according to the repository checkpoint."""
+    """Return only messages not yet processed according to the repository checkpoint.
+
+    `do_not_store` does NOT short-circuit here: a do-not-store conversation must
+    still have its forget/delete requests processed. Write suppression is
+    enforced at commit time by the repository's write guard instead.
+    """
     checkpoint = repo.get_checkpoint(conversation.user_id, conversation.conversation_id)
     if checkpoint is None:
         return list(conversation.messages)
-    if checkpoint["do_not_store"]:
-        return []
     last_idx = checkpoint["last_message_index"]
     return [m for m in conversation.messages if m.message_index > last_idx]
 

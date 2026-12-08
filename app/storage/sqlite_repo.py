@@ -36,7 +36,76 @@ class MemoryNotFoundError(RepositoryError):
     """Raised when a target memory does not exist for the given user_id."""
 
 
+class WriteRejectedError(RepositoryError):
+    """Raised when a guarded write is refused (forgotten source, do-not-store, stale data)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 _UNSET: Any = object()
+
+REDACTED_PLACEHOLDER = "[removed at user request]"
+
+_EXTRA_SCHEMA = [
+    # Conversation threads and their owner. A thread id is never shared across users.
+    """CREATE TABLE IF NOT EXISTS threads (
+        thread_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        do_not_store INTEGER NOT NULL DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_id)",
+    # Thread transcript (short-term, per-thread). Not long-term memory.
+    """CREATE TABLE IF NOT EXISTS messages (
+        message_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        no_store INTEGER NOT NULL DEFAULT 0,
+        redacted INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(thread_id, idx)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id)",
+    # Source messages whose derived memories were forgotten: value-free suppression list.
+    """CREATE TABLE IF NOT EXISTS suppressed_sources (
+        user_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, message_id)
+    )""",
+    # "Forget everything" watermark: writes sourced at or before it are refused.
+    """CREATE TABLE IF NOT EXISTS user_watermarks (
+        user_id TEXT PRIMARY KEY,
+        forget_all_before TEXT NOT NULL
+    )""",
+    # Extraction jobs carry identifiers only, never message or memory content.
+    """CREATE TABLE IF NOT EXISTS extraction_jobs (
+        job_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(user_id, message_id)
+    )""",
+    # Developer traces: identifiers, reason codes and scores only.
+    """CREATE TABLE IF NOT EXISTS traces (
+        trace_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        thread_id TEXT,
+        created_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_traces_user ON traces(user_id)",
+]
 
 
 def _utc_now() -> datetime:
@@ -47,6 +116,13 @@ def _to_iso(dt: datetime) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).isoformat()
+
+
+def _to_iso_us(dt: datetime) -> str:
+    """Fixed-width ISO timestamp so lexical order equals chronological order."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _from_iso(raw: str) -> datetime:
@@ -132,6 +208,11 @@ class SQLiteMemoryRepository:
                 );
                 """
             )
+            # Phase-1 tombstones were UNIQUE(user_id, key_hash) and timeless, which blocked
+            # deliberate re-disclosure forever and could not order against in-flight writes.
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(tombstones);").fetchall()}
+            if cols and "deleted_at" not in cols:
+                conn.execute("DROP TABLE tombstones;")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS tombstones (
@@ -139,11 +220,21 @@ class SQLiteMemoryRepository:
                     user_id TEXT NOT NULL,
                     key_hash TEXT NOT NULL,
                     source_conversation_id TEXT,
-                    created_at TEXT NOT NULL,
-                    UNIQUE(user_id, key_hash)
+                    deleted_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
                 );
                 """
             )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tomb_user_key ON tombstones(user_id, key_hash);"
+            )
+            mcols = {r["name"] for r in conn.execute("PRAGMA table_info(memories);").fetchall()}
+            if "source_observed_at" not in mcols:
+                conn.execute("ALTER TABLE memories ADD COLUMN source_observed_at TEXT;")
+            if "aux_embedding_json" not in mcols:
+                conn.execute("ALTER TABLE memories ADD COLUMN aux_embedding_json TEXT;")
+            for stmt in _EXTRA_SCHEMA:
+                conn.execute(stmt)
 
     @staticmethod
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
@@ -154,6 +245,17 @@ class SQLiteMemoryRepository:
         )
         metadata = json.loads(row["metadata_json"]) if row["metadata_json"] else {}
         expires_at = _from_iso(row["expires_at"]) if row["expires_at"] else None
+        keys = row.keys()
+        aux = (
+            json.loads(row["aux_embedding_json"])
+            if "aux_embedding_json" in keys and row["aux_embedding_json"]
+            else None
+        )
+        observed = (
+            _from_iso(row["source_observed_at"])
+            if "source_observed_at" in keys and row["source_observed_at"]
+            else None
+        )
         return MemoryRecord(
             memory_id=row["memory_id"],
             user_id=row["user_id"],
@@ -167,6 +269,8 @@ class SQLiteMemoryRepository:
             updated_at=_from_iso(row["updated_at"]),
             expires_at=expires_at,
             embedding=embedding,
+            aux_embedding=aux,
+            source_observed_at=observed,
             revision=row["revision"],
             metadata=metadata,
         )
@@ -181,38 +285,9 @@ class SQLiteMemoryRepository:
         """Insert a new user-scoped memory; raises DuplicateKeyError on key collision."""
         ts = _to_iso(now or _utc_now())
         mid = memory_id or str(uuid.uuid4())
-        expires_iso = _to_iso(candidate.expires_at) if candidate.expires_at else None
-        emb_json = (
-            json.dumps(candidate.embedding) if candidate.embedding is not None else None
-        )
-        meta_json = json.dumps(candidate.metadata)
-
         try:
             with self.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO memories (
-                        memory_id, user_id, canonical_key, value, category, sensitivity,
-                        source_conversation_id, source_message_id, created_at, updated_at,
-                        expires_at, embedding_json, revision, metadata_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?);
-                    """,
-                    (
-                        mid,
-                        user_id,
-                        candidate.canonical_key,
-                        candidate.value,
-                        candidate.category,
-                        candidate.sensitivity,
-                        candidate.source_conversation_id,
-                        candidate.source_message_id,
-                        ts,
-                        ts,
-                        expires_iso,
-                        emb_json,
-                        meta_json,
-                    ),
-                )
+                self._insert_memory(conn, user_id, candidate, mid, ts)
         except sqlite3.IntegrityError as exc:
             raise DuplicateKeyError(
                 f"Memory with canonical_key='{candidate.canonical_key}' already exists for user '{user_id}'."
@@ -221,6 +296,53 @@ class SQLiteMemoryRepository:
         record = self.get_by_id(user_id, mid)
         assert record is not None
         return record
+
+    @staticmethod
+    def _candidate_metadata(candidate: MemoryCandidate) -> dict[str, Any]:
+        meta = dict(candidate.metadata)
+        sources = list(dict.fromkeys(
+            candidate.source_message_ids
+            + ([candidate.source_message_id] if candidate.source_message_id else [])
+        ))
+        if sources:
+            meta["provenance"] = sources
+        return meta
+
+    def _insert_memory(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        candidate: MemoryCandidate,
+        memory_id: str,
+        ts: str,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO memories (
+                memory_id, user_id, canonical_key, value, category, sensitivity,
+                source_conversation_id, source_message_id, created_at, updated_at,
+                expires_at, embedding_json, revision, metadata_json,
+                source_observed_at, aux_embedding_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?);
+            """,
+            (
+                memory_id,
+                user_id,
+                candidate.canonical_key,
+                candidate.value,
+                candidate.category,
+                candidate.sensitivity,
+                candidate.source_conversation_id,
+                candidate.source_message_id,
+                ts,
+                ts,
+                _to_iso(candidate.expires_at) if candidate.expires_at else None,
+                json.dumps(candidate.embedding) if candidate.embedding is not None else None,
+                json.dumps(self._candidate_metadata(candidate)),
+                _to_iso_us(candidate.source_observed_at) if candidate.source_observed_at else None,
+                json.dumps(candidate.aux_embedding) if candidate.aux_embedding is not None else None,
+            ),
+        )
 
     def get_by_id(self, user_id: str, memory_id: str) -> Optional[MemoryRecord]:
         """Fetch a memory by ID, strictly scoped to user_id."""
@@ -287,11 +409,42 @@ class SQLiteMemoryRepository:
         expires_at: Any = _UNSET,
         embedding: Any = _UNSET,
         metadata: Any = _UNSET,
+        aux_embedding: Any = _UNSET,
+        source_observed_at: Any = _UNSET,
         now: Optional[datetime] = None,
     ) -> MemoryRecord:
         """Conditionally update a memory if user_id and expected_revision match."""
-        ts = _to_iso(now or _utc_now())
         with self.transaction() as conn:
+            self._update_in_tx(
+                conn, user_id, memory_id, expected_revision,
+                value=value, category=category, sensitivity=sensitivity,
+                expires_at=expires_at, embedding=embedding, metadata=metadata,
+                aux_embedding=aux_embedding, source_observed_at=source_observed_at,
+                now=now,
+            )
+        updated = self.get_by_id(user_id, memory_id)
+        assert updated is not None
+        return updated
+
+    def _update_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        memory_id: str,
+        expected_revision: int,
+        *,
+        value: Any = _UNSET,
+        category: Any = _UNSET,
+        sensitivity: Any = _UNSET,
+        expires_at: Any = _UNSET,
+        embedding: Any = _UNSET,
+        metadata: Any = _UNSET,
+        aux_embedding: Any = _UNSET,
+        source_observed_at: Any = _UNSET,
+        now: Optional[datetime] = None,
+    ) -> None:
+        ts = _to_iso(now or _utc_now())
+        if True:
             existing = conn.execute(
                 "SELECT * FROM memories WHERE user_id = ? AND memory_id = ?;",
                 (user_id, memory_id),
@@ -325,12 +478,23 @@ class SQLiteMemoryRepository:
                 if metadata is _UNSET
                 else json.dumps(metadata)
             )
+            new_aux = (
+                existing["aux_embedding_json"]
+                if aux_embedding is _UNSET
+                else (json.dumps(aux_embedding) if aux_embedding is not None else None)
+            )
+            new_observed = (
+                existing["source_observed_at"]
+                if source_observed_at is _UNSET or source_observed_at is None
+                else _to_iso_us(source_observed_at)
+            )
 
             cursor = conn.execute(
                 """
                 UPDATE memories
                 SET value = ?, category = ?, sensitivity = ?, expires_at = ?,
                     embedding_json = ?, metadata_json = ?, updated_at = ?,
+                    aux_embedding_json = ?, source_observed_at = ?,
                     revision = revision + 1
                 WHERE user_id = ? AND memory_id = ? AND revision = ?;
                 """,
@@ -342,6 +506,8 @@ class SQLiteMemoryRepository:
                     new_emb,
                     new_meta,
                     ts,
+                    new_aux,
+                    new_observed,
                     user_id,
                     memory_id,
                     expected_revision,
@@ -349,10 +515,6 @@ class SQLiteMemoryRepository:
             )
             if cursor.rowcount != 1:
                 raise StaleRevisionError("Concurrent modification detected.")
-
-        updated = self.get_by_id(user_id, memory_id)
-        assert updated is not None
-        return updated
 
     def delete_memory(
         self,
@@ -527,34 +689,532 @@ class SQLiteMemoryRepository:
                 (user_id, conversation_id, last_message_index, int(do_not_store), ts),
             )
 
+    # --- Tombstones (value-free, time-ordered) ---
+
     @staticmethod
     def hash_canonical_key(canonical_key: str) -> str:
         return hashlib.sha256(canonical_key.strip().lower().encode("utf-8")).hexdigest()
+
+    def _add_tombstone_tx(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        canonical_key: str,
+        deleted_at: datetime,
+        source_conversation_id: Optional[str] = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO tombstones (tombstone_id, user_id, key_hash, source_conversation_id, deleted_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?);
+            """,
+            (
+                str(uuid.uuid4()),
+                user_id,
+                self.hash_canonical_key(canonical_key),
+                source_conversation_id,
+                _to_iso_us(deleted_at),
+                _to_iso(_utc_now()),
+            ),
+        )
 
     def add_tombstone(
         self,
         user_id: str,
         canonical_key: str,
         source_conversation_id: Optional[str] = None,
+        deleted_at: Optional[datetime] = None,
     ) -> None:
-        """Store a one-way hash of a deleted key to prevent resurrection."""
-        key_hash = self.hash_canonical_key(canonical_key)
-        ts = _to_iso(_utc_now())
+        """Record that a key was deleted at `deleted_at` (only a one-way hash is stored)."""
         with self.transaction() as conn:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO tombstones (tombstone_id, user_id, key_hash, source_conversation_id, created_at)
-                VALUES (?, ?, ?, ?, ?);
-                """,
-                (str(uuid.uuid4()), user_id, key_hash, source_conversation_id, ts),
+            self._add_tombstone_tx(
+                conn, user_id, canonical_key, deleted_at or _utc_now(), source_conversation_id
             )
 
-    def has_tombstone(self, user_id: str, canonical_key: str) -> bool:
-        """Check whether a canonical_key has been tombstoned for user_id."""
-        key_hash = self.hash_canonical_key(canonical_key)
+    def has_tombstone(
+        self, user_id: str, canonical_key: str, as_of: Optional[datetime] = None
+    ) -> bool:
+        """True if the key was deleted at or after `as_of` (any time when as_of is None).
+
+        A write sourced *before* the deletion is stale and must be refused; a
+        deliberate new disclosure observed after the deletion is allowed.
+        """
         with self._connect() as conn:
+            return self._tombstoned_tx(conn, user_id, canonical_key, as_of)
+
+    def _tombstoned_tx(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        canonical_key: str,
+        as_of: Optional[datetime],
+    ) -> bool:
+        key_hash = self.hash_canonical_key(canonical_key)
+        if as_of is None:
             row = conn.execute(
                 "SELECT 1 FROM tombstones WHERE user_id = ? AND key_hash = ?;",
                 (user_id, key_hash),
             ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM tombstones WHERE user_id = ? AND key_hash = ? AND deleted_at >= ?;",
+                (user_id, key_hash, _to_iso_us(as_of)),
+            ).fetchone()
         return row is not None
+
+    # --- Threads & transcript (short-term, per-thread state) ---
+
+    def ensure_thread(self, user_id: str, thread_id: str, now: Optional[datetime] = None) -> None:
+        """Create a thread owned by user_id, or verify ownership. Raises on cross-user use."""
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM threads WHERE thread_id = ?;", (thread_id,)
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO threads (thread_id, user_id, created_at) VALUES (?, ?, ?);",
+                    (thread_id, user_id, _to_iso(now or _utc_now())),
+                )
+            elif row["user_id"] != user_id:
+                raise MemoryNotFoundError(f"Thread '{thread_id}' not found for user '{user_id}'.")
+
+    def thread_owner(self, thread_id: str) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM threads WHERE thread_id = ?;", (thread_id,)
+            ).fetchone()
+        return row["user_id"] if row else None
+
+    def list_threads(self, user_id: str) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT thread_id FROM threads WHERE user_id = ? ORDER BY created_at;", (user_id,)
+            ).fetchall()
+        return [r["thread_id"] for r in rows]
+
+    def set_thread_do_not_store(self, user_id: str, thread_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE threads SET do_not_store = 1 WHERE user_id = ? AND thread_id = ?;",
+                (user_id, thread_id),
+            )
+
+    def thread_do_not_store(self, user_id: str, thread_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT do_not_store FROM threads WHERE user_id = ? AND thread_id = ?;",
+                (user_id, thread_id),
+            ).fetchone()
+        return bool(row["do_not_store"]) if row else False
+
+    def append_message(
+        self,
+        user_id: str,
+        thread_id: str,
+        role: str,
+        content: str,
+        observed_at: datetime,
+        message_id: Optional[str] = None,
+        idx: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Append a transcript message (idempotent on message_id)."""
+        with self.transaction() as conn:
+            owner = conn.execute(
+                "SELECT user_id FROM threads WHERE thread_id = ?;", (thread_id,)
+            ).fetchone()
+            if owner is None or owner["user_id"] != user_id:
+                raise MemoryNotFoundError(f"Thread '{thread_id}' not found for user '{user_id}'.")
+            if message_id is not None:
+                existing = conn.execute(
+                    "SELECT * FROM messages WHERE message_id = ?;", (message_id,)
+                ).fetchone()
+                if existing is not None:
+                    if existing["user_id"] != user_id:
+                        raise MemoryNotFoundError("Message id belongs to another user.")
+                    return dict(existing)
+            if idx is None:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(idx), -1) + 1 AS n FROM messages WHERE thread_id = ?;",
+                    (thread_id,),
+                ).fetchone()
+                idx = int(row["n"])
+            mid = message_id or f"{thread_id}:m{idx}"
+            conn.execute(
+                """
+                INSERT INTO messages (message_id, thread_id, user_id, idx, role, content, observed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+                """,
+                (mid, thread_id, user_id, idx, role, content, _to_iso_us(observed_at)),
+            )
+            return dict(
+                conn.execute("SELECT * FROM messages WHERE message_id = ?;", (mid,)).fetchone()
+            )
+
+    def get_message(self, user_id: str, message_id: str) -> Optional[dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM messages WHERE user_id = ? AND message_id = ?;",
+                (user_id, message_id),
+            ).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["observed_at"] = _from_iso(out["observed_at"])
+        return out
+
+    def recent_messages(
+        self, user_id: str, thread_id: str, limit: int = 8, before_idx: Optional[int] = None
+    ) -> list[dict[str, Any]]:
+        """Last `limit` transcript messages of one thread (oldest first)."""
+        with self._connect() as conn:
+            if before_idx is None:
+                rows = conn.execute(
+                    "SELECT * FROM messages WHERE user_id = ? AND thread_id = ? ORDER BY idx DESC LIMIT ?;",
+                    (user_id, thread_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT * FROM messages WHERE user_id = ? AND thread_id = ? AND idx < ?
+                       ORDER BY idx DESC LIMIT ?;""",
+                    (user_id, thread_id, before_idx, limit),
+                ).fetchall()
+        out = []
+        for r in reversed(rows):
+            d = dict(r)
+            d["observed_at"] = _from_iso(d["observed_at"])
+            out.append(d)
+        return out
+
+    def mark_message_no_store(self, user_id: str, message_id: str, redact: bool = False) -> None:
+        with self.transaction() as conn:
+            self._suppress_sources_tx(conn, user_id, [message_id])
+            if redact:
+                conn.execute(
+                    "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
+                    (REDACTED_PLACEHOLDER, user_id, message_id),
+                )
+
+    # --- Suppression & watermarks ---
+
+    def _suppress_sources_tx(
+        self, conn: sqlite3.Connection, user_id: str, message_ids: list[str]
+    ) -> None:
+        ts = _to_iso(_utc_now())
+        for mid in message_ids:
+            conn.execute(
+                "INSERT OR IGNORE INTO suppressed_sources (user_id, message_id, created_at) VALUES (?, ?, ?);",
+                (user_id, mid, ts),
+            )
+            conn.execute(
+                "UPDATE messages SET no_store = 1 WHERE user_id = ? AND message_id = ?;",
+                (user_id, mid),
+            )
+            conn.execute(
+                """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ?
+                   WHERE user_id = ? AND message_id = ? AND status IN ('pending', 'running');""",
+                (ts, user_id, mid),
+            )
+
+    def get_forget_all_watermark(self, user_id: str) -> Optional[datetime]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT forget_all_before FROM user_watermarks WHERE user_id = ?;", (user_id,)
+            ).fetchone()
+        return _from_iso(row["forget_all_before"]) if row else None
+
+    # --- Guarded, transactional memory writes ---
+
+    def _write_guard_tx(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        candidate: MemoryCandidate,
+        thread_id: Optional[str],
+    ) -> None:
+        """Refuse writes that would resurrect forgotten data or violate opt-outs.
+
+        Checked inside the same IMMEDIATE transaction as the write, so a deletion
+        that commits first always wins over an in-flight extraction.
+        """
+        observed = candidate.source_observed_at
+        if observed is None:
+            raise WriteRejectedError("missing_source_time")
+        wm = conn.execute(
+            "SELECT forget_all_before FROM user_watermarks WHERE user_id = ?;", (user_id,)
+        ).fetchone()
+        if wm is not None and _to_iso_us(observed) <= wm["forget_all_before"]:
+            raise WriteRejectedError("source_before_forget_all")
+        sources = list(dict.fromkeys(
+            candidate.source_message_ids
+            + ([candidate.source_message_id] if candidate.source_message_id else [])
+        ))
+        if not sources:
+            raise WriteRejectedError("missing_provenance")
+        for mid in sources:
+            msg = conn.execute(
+                "SELECT user_id, role, no_store, redacted, thread_id FROM messages WHERE message_id = ?;",
+                (mid,),
+            ).fetchone()
+            if msg is None or msg["user_id"] != user_id:
+                raise WriteRejectedError("unknown_source_message")
+            if msg["role"] != "user":
+                raise WriteRejectedError("non_user_source")
+            if msg["no_store"] or msg["redacted"]:
+                raise WriteRejectedError("source_no_store")
+            thr = conn.execute(
+                "SELECT do_not_store FROM threads WHERE thread_id = ? AND user_id = ?;",
+                (msg["thread_id"], user_id),
+            ).fetchone()
+            if thr is None or thr["do_not_store"]:
+                raise WriteRejectedError("thread_do_not_store")
+            sup = conn.execute(
+                "SELECT 1 FROM suppressed_sources WHERE user_id = ? AND message_id = ?;",
+                (user_id, mid),
+            ).fetchone()
+            if sup is not None:
+                raise WriteRejectedError("source_forgotten")
+        if self._tombstoned_tx(conn, user_id, candidate.canonical_key, observed):
+            raise WriteRejectedError("key_forgotten_after_source")
+
+    def commit_write(
+        self,
+        user_id: str,
+        operation: OperationType,
+        candidate: MemoryCandidate,
+        *,
+        target_memory_id: Optional[str] = None,
+        expected_revision: Optional[int] = None,
+        thread_id: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> MemoryRecord:
+        """Atomically guard and apply ADD / UPDATE / MERGE.
+
+        Raises WriteRejectedError, StaleRevisionError, DuplicateKeyError or
+        MemoryNotFoundError; nothing is written in those cases.
+        """
+        ts = _to_iso(now or _utc_now())
+        with self.transaction() as conn:
+            self._write_guard_tx(conn, user_id, candidate, thread_id)
+            if operation == OperationType.ADD:
+                mid = str(uuid.uuid4())
+                try:
+                    self._insert_memory(conn, user_id, candidate, mid, ts)
+                except sqlite3.IntegrityError as exc:
+                    raise DuplicateKeyError(candidate.canonical_key) from exc
+            elif operation in (OperationType.UPDATE, OperationType.MERGE):
+                if target_memory_id is None or expected_revision is None:
+                    raise WriteRejectedError("missing_target")
+                existing = conn.execute(
+                    "SELECT * FROM memories WHERE user_id = ? AND memory_id = ?;",
+                    (user_id, target_memory_id),
+                ).fetchone()
+                if existing is None:
+                    raise MemoryNotFoundError(target_memory_id)
+                cur_obs = existing["source_observed_at"]
+                if cur_obs and _to_iso_us(candidate.source_observed_at) < cur_obs:  # type: ignore[arg-type]
+                    # Older information must not overwrite newer state (out-of-order processing).
+                    raise WriteRejectedError("older_than_current")
+                meta = json.loads(existing["metadata_json"] or "{}")
+                new_meta = self._candidate_metadata(candidate)
+                new_meta["provenance"] = list(dict.fromkeys(
+                    meta.get("provenance", []) + new_meta.get("provenance", [])
+                ))
+                if existing["canonical_key"] != candidate.canonical_key:
+                    clash = conn.execute(
+                        "SELECT 1 FROM memories WHERE user_id = ? AND canonical_key = ? AND memory_id != ?;",
+                        (user_id, candidate.canonical_key, target_memory_id),
+                    ).fetchone()
+                    if clash is None:
+                        conn.execute(
+                            "UPDATE memories SET canonical_key = ? WHERE user_id = ? AND memory_id = ?;",
+                            (candidate.canonical_key, user_id, target_memory_id),
+                        )
+                self._update_in_tx(
+                    conn, user_id, target_memory_id, expected_revision,
+                    value=candidate.value, category=candidate.category,
+                    sensitivity=candidate.sensitivity, expires_at=candidate.expires_at,
+                    embedding=candidate.embedding, aux_embedding=candidate.aux_embedding,
+                    metadata=new_meta, source_observed_at=candidate.source_observed_at,
+                    now=now,
+                )
+                mid = target_memory_id
+            else:
+                raise WriteRejectedError(f"unsupported_operation:{operation.value}")
+        rec = self.get_by_id(user_id, mid)
+        assert rec is not None
+        return rec
+
+    def invalidate_memory(
+        self,
+        user_id: str,
+        memory_id: str,
+        expected_revision: int,
+        source_message_id: str,
+        source_observed_at: datetime,
+    ) -> bool:
+        """Delete a memory the user said is no longer true ("I no longer work at X").
+
+        A key tombstone at the invalidating message's time stops older,
+        out-of-order extractions from re-adding it. The transcript is untouched:
+        this is a correction, not a forget request.
+        """
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT * FROM memories WHERE user_id = ? AND memory_id = ?;",
+                (user_id, memory_id),
+            ).fetchone()
+            if existing is None:
+                return False
+            if int(existing["revision"]) != expected_revision:
+                raise StaleRevisionError("Concurrent modification detected.")
+            if existing["source_observed_at"] and _to_iso_us(source_observed_at) < existing["source_observed_at"]:
+                raise WriteRejectedError("older_than_current")
+            msg = conn.execute(
+                "SELECT role, user_id FROM messages WHERE message_id = ?;", (source_message_id,)
+            ).fetchone()
+            if msg is None or msg["user_id"] != user_id or msg["role"] != "user":
+                raise WriteRejectedError("unknown_source_message")
+            self._add_tombstone_tx(conn, user_id, existing["canonical_key"], source_observed_at)
+            conn.execute(
+                "DELETE FROM memories WHERE user_id = ? AND memory_id = ?;", (user_id, memory_id)
+            )
+        return True
+
+    # --- Forgetting ---
+
+    def forget_memories(
+        self,
+        user_id: str,
+        memory_ids: list[str],
+        requested_at: datetime,
+        *,
+        redact_sources: bool = True,
+    ) -> list[str]:
+        """Forget specific memories in one transaction. Returns ids actually deleted.
+
+        Removes the row (and with it the stored embeddings), records a value-free
+        key tombstone, suppresses every provenance message so pending or replayed
+        extraction cannot re-create it, and redacts those messages in the thread
+        transcript so the content is not re-read by later turns.
+        """
+        deleted: list[str] = []
+        with self.transaction() as conn:
+            for mem_id in dict.fromkeys(memory_ids):
+                row = conn.execute(
+                    "SELECT canonical_key, metadata_json FROM memories WHERE user_id = ? AND memory_id = ?;",
+                    (user_id, mem_id),
+                ).fetchone()
+                if row is None:
+                    continue
+                meta = json.loads(row["metadata_json"] or "{}")
+                sources = [s for s in meta.get("provenance", []) if isinstance(s, str)]
+                self._add_tombstone_tx(conn, user_id, row["canonical_key"], requested_at)
+                self._suppress_sources_tx(conn, user_id, sources)
+                if redact_sources and sources:
+                    conn.executemany(
+                        "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
+                        [(REDACTED_PLACEHOLDER, user_id, s) for s in sources],
+                    )
+                conn.execute(
+                    "DELETE FROM memories WHERE user_id = ? AND memory_id = ?;", (user_id, mem_id)
+                )
+                deleted.append(mem_id)
+        return deleted
+
+    def forget_all(self, user_id: str, requested_at: datetime, *, redact_sources: bool = True) -> int:
+        """Forget every memory of user_id and refuse any write sourced at/before requested_at."""
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT memory_id, metadata_json FROM memories WHERE user_id = ?;", (user_id,)
+            ).fetchall()
+            sources: list[str] = []
+            for r in rows:
+                meta = json.loads(r["metadata_json"] or "{}")
+                sources.extend(s for s in meta.get("provenance", []) if isinstance(s, str))
+            self._suppress_sources_tx(conn, user_id, list(dict.fromkeys(sources)))
+            if redact_sources and sources:
+                conn.executemany(
+                    "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
+                    [(REDACTED_PLACEHOLDER, user_id, s) for s in dict.fromkeys(sources)],
+                )
+            wm = _to_iso_us(requested_at)
+            conn.execute(
+                """INSERT INTO user_watermarks (user_id, forget_all_before) VALUES (?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET forget_all_before =
+                   MAX(user_watermarks.forget_all_before, excluded.forget_all_before);""",
+                (user_id, wm),
+            )
+            conn.execute(
+                """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ?
+                   WHERE user_id = ? AND status IN ('pending', 'running');""",
+                (_to_iso(_utc_now()), user_id),
+            )
+            cur = conn.execute("DELETE FROM memories WHERE user_id = ?;", (user_id,))
+            return cur.rowcount
+
+    # --- Extraction jobs (identifiers only) ---
+
+    def enqueue_job(self, user_id: str, thread_id: str, message_id: str) -> Optional[str]:
+        """Create a pending job; returns None if this message was already queued (idempotent)."""
+        ts = _to_iso(_utc_now())
+        job_id = str(uuid.uuid4())
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO extraction_jobs
+                   (job_id, user_id, thread_id, message_id, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?, ?);""",
+                (job_id, user_id, thread_id, message_id, ts, ts),
+            )
+            return job_id if cur.rowcount == 1 else None
+
+    def set_job_status(
+        self, job_id: str, status: str, error: Optional[str] = None, only_if: Optional[tuple[str, ...]] = None
+    ) -> bool:
+        ts = _to_iso(_utc_now())
+        with self.transaction() as conn:
+            if only_if:
+                q = ",".join("?" * len(only_if))
+                cur = conn.execute(
+                    f"""UPDATE extraction_jobs SET status = ?, error = ?, updated_at = ?,
+                        attempts = attempts + (CASE WHEN ? = 'running' THEN 1 ELSE 0 END)
+                        WHERE job_id = ? AND status IN ({q});""",
+                    (status, error, ts, status, job_id, *only_if),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE extraction_jobs SET status = ?, error = ?, updated_at = ? WHERE job_id = ?;",
+                    (status, error, ts, job_id),
+                )
+            return cur.rowcount == 1
+
+    def get_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM extraction_jobs WHERE job_id = ?;", (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    def jobs_with_status(self, *statuses: str) -> list[dict[str, Any]]:
+        q = ",".join("?" * len(statuses))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM extraction_jobs WHERE status IN ({q}) ORDER BY created_at;", statuses
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # --- Traces (identifiers, reason codes, scores; never memory values) ---
+
+    def save_trace(self, trace_id: str, user_id: str, thread_id: Optional[str], payload: dict[str, Any]) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO traces (trace_id, user_id, thread_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?);",
+                (trace_id, user_id, thread_id, _to_iso(_utc_now()), json.dumps(payload)),
+            )
+
+    def get_trace(self, user_id: str, trace_id: str) -> Optional[dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM traces WHERE user_id = ? AND trace_id = ?;", (user_id, trace_id)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"trace_id": row["trace_id"], "thread_id": row["thread_id"],
+                "created_at": row["created_at"], **json.loads(row["payload_json"])}

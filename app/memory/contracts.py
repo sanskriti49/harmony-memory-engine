@@ -7,7 +7,7 @@ Invariant boundaries:
   * Transactional atomicity for single and conditional mutations.
   * Unique `(user_id, canonical_key)` enforcement for active memories.
   * Idempotent ingestion checkpoints keyed by `(user_id, conversation_id)`.
-- Intelligence & policy-layer invariants (future phases):
+- Intelligence & policy-layer invariants (app/memory/*):
   * Semantic deduplication, conflict resolution, and operation selection.
   * Sensitive-information classification and legal/privacy policy enforcement.
   * Natural-language deletion target resolution and clarification prompts.
@@ -49,6 +49,8 @@ class MemoryRecord(BaseModel):
     updated_at: datetime
     expires_at: Optional[datetime] = None
     embedding: Optional[list[float]] = None
+    aux_embedding: Optional[list[float]] = None
+    source_observed_at: Optional[datetime] = None
     revision: int = Field(default=1, ge=1)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -65,6 +67,12 @@ class MemoryCandidate(BaseModel):
     source_message_id: Optional[str] = None
     expires_at: Optional[datetime] = None
     embedding: Optional[list[float]] = None
+    aux_embedding: Optional[list[float]] = None
+    # When the user-authored source message was observed. Used to order writes
+    # against deletions and newer state (stale-write / resurrection protection).
+    source_observed_at: Optional[datetime] = None
+    # Every user-authored message id that contributed to this memory.
+    source_message_ids: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
