@@ -89,9 +89,8 @@ def resolve(
             # Nothing stored from the last message (yet): decline it so a pending or
             # replayed extraction cannot store it later. If the last reply used stored
             # memories, "that" may also mean one of them -> ask.
-            if len(used) == 1:
-                return ForgetResolution("targets", [used[0].memory_id],
-                                        suppress_message_ids=list(prev_ids), method="recently_used")
+            # Even a single memory used in the last reply competes with "what I just said"
+            # as the referent, so ask rather than guess (the last message is declined anyway).
             if used:
                 return ForgetResolution("ambiguous", options=[r.memory_id for r in used],
                                         suppress_message_ids=list(prev_ids), method="recently_used")

@@ -67,7 +67,9 @@ def main() -> None:
     chat("alice", t3, "Suggest a distance for an easy recovery run.")
 
     print("5) Forget it conversationally")
-    chat("alice", t3, "forget that")
+    r = chat("alice", t3, "forget that")
+    if r["status"] == "clarification_needed":   # "that" = my last message or the memory used in the reply?
+        chat("alice", t3, "1")
     ms = memories("alice")
 
     print("6) Verify it stays absent")

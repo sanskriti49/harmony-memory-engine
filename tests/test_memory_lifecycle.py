@@ -431,7 +431,9 @@ def test_failed_job_retry_succeeds_but_respects_deletion(svc):
     # A failed job whose source was forgotten meanwhile cannot come back on retry.
     svc.llm.add("extraction", LLMUnavailableError("down"))
     r2 = say(svc, "I love jazz", thread=r.thread_id, t=1)
-    say(svc, "don't remember that", thread=r.thread_id, t=2)
+    out = say(svc, "don't remember that", thread=r.thread_id, t=2)
+    if out.status == "clarification_needed":     # the last reply also used the Pune memory
+        assert "haven't deleted" in say(svc, "none", thread=r.thread_id, t=3).reply
     svc.llm.add("extraction", extraction(prop(key="music", value="Loves jazz", evidence="I love jazz")))
     svc.engine.retry_failed_jobs()
     assert values(svc) == ["Lives in Pune"]
