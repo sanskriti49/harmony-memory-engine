@@ -149,6 +149,12 @@ def jobs(user_id: str, svc: Services = Depends(services)) -> list[dict]:
             if j["user_id"] == user_id]
 
 
+@app.post("/admin/retry-failed")
+def retry_failed(svc: Services = Depends(services)) -> dict:
+    """Re-queue extraction jobs that failed on provider errors (max 3 attempts)."""
+    return {"requeued": svc.engine.retry_failed_jobs()}
+
+
 @app.post("/admin/flush")
 def flush(svc: Services = Depends(services)) -> dict:
     """Wait for background extraction to finish (demo/evaluation only)."""

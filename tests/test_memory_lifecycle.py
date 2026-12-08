@@ -419,3 +419,20 @@ def test_checkpoints_contain_no_message_or_memory_text(make_services, tmp_path):
     raw = (tmp_path / "m.db.ckpt").read_bytes()
     assert b"Baker" not in raw
     s.engine.shutdown()
+
+
+def test_failed_job_retry_succeeds_but_respects_deletion(svc):
+    svc.llm.add("extraction", LLMUnavailableError("down"))
+    r = say(svc, "I live in Pune")
+    assert svc.repo.jobs_with_status("failed") and values(svc) == []
+    svc.llm.add("extraction", extraction(prop(key="city", value="Lives in Pune", evidence="I live in Pune")))
+    assert svc.engine.retry_failed_jobs() == 1
+    assert values(svc) == ["Lives in Pune"]
+    # A failed job whose source was forgotten meanwhile cannot come back on retry.
+    svc.llm.add("extraction", LLMUnavailableError("down"))
+    r2 = say(svc, "I love jazz", thread=r.thread_id, t=1)
+    say(svc, "don't remember that", thread=r.thread_id, t=2)
+    svc.llm.add("extraction", extraction(prop(key="music", value="Loves jazz", evidence="I love jazz")))
+    svc.engine.retry_failed_jobs()
+    assert values(svc) == ["Lives in Pune"]
+    _ = r2

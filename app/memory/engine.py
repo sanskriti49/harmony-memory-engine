@@ -273,7 +273,29 @@ class MemoryEngine:
             self.stats["jobs_done"] += 1
         return report
 
+    def retry_failed_jobs(self, max_attempts: int = 3) -> int:
+        """Re-queue failed jobs (provider outages) up to max_attempts. Deletions that
+        happened meanwhile still win: the commit guard runs again on retry."""
+        n = 0
+        for job in self.repo.jobs_with_status("failed"):
+            if job["attempts"] >= max_attempts:
+                continue
+            if not self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",)):
+                continue
+            n += 1
+            if self.extraction_mode == "background" and self._worker is not None:
+                try:
+                    self._q.put_nowait(job["job_id"])
+                except queue.Full:
+                    pass
+            else:
+                self._run_job(job["job_id"])
+        return n
+
     def _start_worker(self) -> None:
+        for job in self.repo.jobs_with_status("failed"):
+            if job["attempts"] < 3:
+                self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",))
         for job in self.repo.jobs_with_status("pending", "running"):
             if job["status"] == "running":  # crashed mid-flight: safe to retry (guards are idempotent)
                 self.repo.set_job_status(job["job_id"], "pending")

@@ -1,57 +1,162 @@
-# Phase 1 Handoff — Persistent Storage & Evaluation Foundation
+# Handoff: Harmony memory engine (Phase 2: memory intelligence + orchestration)
 
-## 1. Implemented Components & File Locations
-- **Shared Contracts:** `app/memory/contracts.py`
-- **SQLite Repository:** `app/storage/sqlite_repo.py`
-- **JSONL Ingestion & Checkpoints:** `app/memory/ingestion.py`
-- **Evaluation Metrics:** `evaluation/metrics.py`
-- **Chronological Replay Harness:** `evaluation/harness.py`
-- **Synthetic Fixtures:** `evaluation/fixtures/synthetic_conversations.jsonl`, `evaluation/fixtures/expected_outcomes.json`
-- **Infrastructure Tests:** `tests/test_storage_repo.py`, `tests/test_ingestion_and_eval.py`, `tests/test_smoke.py`
+This replaces the Phase 1 handoff. `docs/architecture.md` is the original *proposal*.
+Where the two disagree, this document describes what is actually implemented.
+Key divergences: health data is **not** stored, even with explicit consent (see §6), and superseded values are overwritten in place, not kept.
 
-## 2. Database Schema & Repository Interfaces
-`SQLiteMemoryRepository` (`app/storage/sqlite_repo.py`) uses `PRAGMA foreign_keys = ON` and `PRAGMA journal_mode = WAL`:
-- **`memories`**: `memory_id` (PK), `user_id`, `canonical_key`, `value`, `category`, `sensitivity`, `source_conversation_id`, `source_message_id`, `created_at`, `updated_at`, `expires_at`, `embedding_json`, `revision`, `metadata_json`, with `UNIQUE(user_id, canonical_key)` and indexes on `(user_id)`, `(user_id, canonical_key)`, and `(expires_at)`.
-- **`ingestion_checkpoints`**: `user_id`, `conversation_id`, `last_message_index`, `do_not_store`, `updated_at`, `PRIMARY KEY (user_id, conversation_id)`.
-- **`tombstones`**: `tombstone_id` (PK), `user_id`, `key_hash` (SHA-256 of normalized `canonical_key`), `source_conversation_id`, `created_at`, `UNIQUE(user_id, key_hash)`.
+## 1. Architecture (as implemented)
 
-Key repository methods: `create_memory`, `get_by_id`, `get_by_key`, `list_memories`, `get_revision`, `update_memory`, `delete_memory`, `delete_user_memories`, `purge_expired`, `execute_operation`, `get_checkpoint`, `upsert_checkpoint`, `add_tombstone`, `has_tombstone`.
-
-## 3. Shared Data Contracts
-Defined in `app/memory/contracts.py`:
-- `OperationType`: `ADD`, `UPDATE`, `MERGE`, `DELETE`, `NO_OP`, `CLARIFY`
-- `MemoryRecord`, `MemoryCandidate`, `MemoryOperation`, `RetrievalResult`, `OperationResult`
-
-## 4. Guaranteed Invariants
-- **Repository-enforced:** Strict `user_id` isolation on every read/write/delete; optimistic concurrency via monotonic `revision` (`StaleRevisionError` on mismatch); ACID transactions with rollback; unique `(user_id, canonical_key)` (`DuplicateKeyError`); idempotent checkpoints.
-- **Future Intelligence/Policy Layers:** Semantic deduplication, conflict resolution, sensitive-information classification, natural-language deletion resolution, and relevance ranking.
-
-## 5. Dataset Observations
-- 30 conversations (`c01`–`c30`), 6 users (`u1`–`u6`), chronological `started_at` with timezones.
-- Contains explicit/implicit memories, updates (`c19`, `c20`, `c23`, `c26`, `c27`, `c30`), deletions (`c25`, `c29`), session opt-out (`c16`), sensitive topics (`c08`, `c11`, `c12`, `c16`, `c28`), fiction (`c04`, `c24`), hyperbole (`c09`), adversarial prompt (`c17`), and shared-account turn (`c15`).
-
-## 6. Evaluation Harness Usage
-Implement `MemoryEngineProtocol` (`retrieve(user_id, query, k)` and `process_conversation(conversation)`), then run:
-```python
-from app.storage.sqlite_repo import SQLiteMemoryRepository
-from evaluation.harness import ReplayHarness
-
-repo = SQLiteMemoryRepository("data/eval.db")
-harness = ReplayHarness(repo, engine)
-report = harness.run(
-    "evaluation/fixtures/synthetic_conversations.jsonl",
-    expected_outcomes_path="evaluation/fixtures/expected_outcomes.json",
-)
+```
+FastAPI (app/main.py) ─┐
+CLI demo / eval ───────┼─> Services (app/service.py)  ── one instance of everything
+                       │      ├─ Assistant: LangGraph StateGraph (app/graph/assistant.py)
+                       │      ├─ MemoryEngine (app/memory/engine.py) ── write pipeline, worker, deletion
+                       │      ├─ LLM provider (app/llm/*)  ── OpenAI-compatible HTTP (Groq/OpenAI/Ollama) | scripted mock
+                       │      ├─ Embedder (all-MiniLM-L6-v2, local, cached per process)
+                       │      └─ SQLiteMemoryRepository (app/storage/sqlite_repo.py)
 ```
 
-## 7. Actual Test Results
-Executed `.\.venv\Scripts\python.exe -m pytest -v`: **10 passed in 2.23s** (`test_smoke.py`, `test_storage_repo.py`, `test_ingestion_and_eval.py`).
+Write path for a user message:
+1. **Router** (`memory/intents.py`): rule-based, imperative-only detection of inspect, forget, forget-all, decline, do-not-store-thread and remember commands. Everything else is chat. It adds zero LLM calls.
+2. **Extraction** (`memory/extraction.py`): one JSON-mode LLM call per user message. Inputs:
+   - the new user message;
+   - the last 4 thread messages, as *context only*;
+   - up to 12 of the user's existing memories, as aliases `E1..En`.
 
-## 8. Known Limitations & Outstanding Decisions
-- **Unresolved:** Legal vs. User policy on storing health/dietary constraints (`c08`) by default; shared-account speaker attribution (`c15`); ambiguity threshold for `"forget that"` clarification.
-- **Not yet implemented:** Embeddings, LLM extraction, semantic reconciliation, LangGraph routing, REST endpoints, Streamlit UI.
+   It returns *proposals*: `add`, `update`, `invalidate`, `noop` or `ambiguous`. Each proposal carries a key, value, kind, durability, valid_until, applies_when, sensitive labels and an evidence quote.
+3. **Deterministic validation and reconciliation** (`memory/reconcile.py`). A proposal survives only if all of these hold:
+   - Its evidence appears in the *user's* text, which blocks facts from assistant text and hallucinations.
+   - Its target is an alias from the presented set. A unique key match is also accepted. Raw ids are never accepted, so another user's records are unreachable.
+   - It passes the privacy gate.
+   - It is not temporary without a date, and not already expired.
+   - It is not a semantic duplicate (cosine ≥ 0.93 or equal normalised text).
 
-## 9. Recommended Integration Points for Next Agent
-1. Implement `app/llm/` (configurable provider) and `app/memory/` (embedding + semantic retrieval + extraction/reconciliation) targeting `MemoryOperation` and `SQLiteMemoryRepository.execute_operation`.
-2. Wire `app/graph/` (LangGraph `StateGraph`) using `SQLiteMemoryRepository` checkpoints/tombstones.
-3. Connect `MemoryEngineProtocol` to `ReplayHarness` to benchmark against `conversations.jsonl` and `evaluation/fixtures/`.
+   An `add` that hits an existing slot key goes to a small LLM **adjudication** call (`update`, `coexist` with a qualified key, or `noop`). The merged value is privacy-checked again.
+4. **Guarded commit** (`SQLiteMemoryRepository.commit_write`): one `BEGIN IMMEDIATE` transaction per operation. In the same transaction it checks:
+   - the forget-all watermark;
+   - suppressed source messages;
+   - do-not-store threads and messages;
+   - key tombstones newer than the source;
+   - expected revision;
+   - "older than current" (a write sourced before the record's current source is refused).
+
+Read path: `memory/retrieval.py`, hybrid scoring.
+- `final = max(cos(query, value), 0.9·cos(query, applies_when)) + 0.15·lexical`, with threshold 0.40.
+- Standing communication preferences (kind `communication_preference` with `applies_when: always`) are always eligible, at most 3.
+- At most 5 topical memories, a budget of about 350 tokens, near-duplicate suppression, and only unexpired current rows.
+- Recency only breaks ties.
+- The trace stores ids, revisions, reasons and scores. `GET /users/{u}/traces/{id}` resolves the ids against *current* records, so a deleted memory shows `deleted: true`.
+
+## 2. Important files and entry points
+| What | Where |
+|---|---|
+| API | `app/main.py` (`uvicorn app.main:app`) |
+| Graph and turn runner | `app/graph/assistant.py` (`Assistant.run_turn`) |
+| Dataset replay through the graph | `app/graph/replay.py` (`GraphReplayEngine`, plugs into `evaluation/harness.py`) |
+| Pipeline stages | `MemoryEngine.propose / plan / commit / process_messages / schedule_extraction / flush` |
+| Deletion | `MemoryEngine.delete_memories / delete_all` → `repo.forget_memories / forget_all` |
+| Extraction prompt | `app/memory/extraction.py::SYSTEM_PROMPT` |
+| Privacy gate | `app/memory/privacy.py::check_persistable` |
+| Demo | `python -m scripts.demo` |
+| Real-model eval | `python -m evaluation.run_eval --provider groq --model openai/gpt-oss-120b --part all` |
+| Tests | `pytest -q` (deterministic and mocked provider; no network) |
+
+## 3. LangGraph workflow
+State separation:
+- **Graph execution state** is `TurnContext`, passed as LangGraph *runtime context*. Runtime context is never checkpointed. It holds the message text, retrieved memories, proposals, plan and reply.
+- **Thread state** is `ThreadState`, checkpointed per thread (SqliteSaver at `CHECKPOINT_DB_PATH`). It holds only `user_id`, `thread_id`, `turn`, `route`, `pending` (clarification option *ids*), `last_memory_ids` and `trace_id`. The transcript lives in the `messages` table, scoped to (user, thread).
+- **User memory** is the `memories` table, shared across that user's threads only.
+
+A test asserts that checkpoint bytes contain no memory or message text (`test_checkpoints_contain_no_message_or_memory_text`).
+
+```
+START → interpret_intent ─┬─ clarify (interrupt) ──┬─> forget_commit → finalize
+                          ├─ resolve_reference ─────┤   (answer: number / all / none / text match;
+                          ├─ forget_commit          │    unrelated message → drop question, route it normally)
+                          ├─ inspect_memories → finalize
+                          ├─ apply_thread_no_store → retrieve_memories
+                          └─ retrieve_memories ─┬─ (remember) extract_candidates → privacy_validate → reconcile
+                                                │      → commit_mutations → generate_response → finalize
+                                                └─ (chat) generate_response → schedule_extraction → finalize
+```
+
+- **Explicit "remember" requests** are extracted *synchronously*. The reply is told what was actually saved, refused for privacy, or failed.
+- **Ordinary chat** schedules extraction *after* the reply:
+  - `EXTRACTION_MODE=background` uses a single worker thread. Jobs are persisted as ids only in `extraction_jobs`, recovered on restart, and failures are recorded and visible via `GET /users/{u}/jobs`. `flush()` waits for the queue.
+  - `EXTRACTION_MODE=sync` runs extraction before the turn returns, for deterministic evaluation.
+- **Current turn wins**: the current message is always in the response prompt, and the system prompt states it overrides stored notes.
+- **Clarification** uses `interrupt()`. The next user message to that thread resumes the graph (`Command(resume=...)`). Pending clarifications survive a process restart (tested).
+
+## 4. API contracts (JSON)
+| Method and path | Body / query | Response |
+|---|---|---|
+| `POST /threads` | `{user_id}` | `{thread_id}` |
+| `POST /chat` | `{user_id, thread_id?, message}` | `{thread_id, reply, status: ok\|clarification_needed\|degraded\|duplicate, trace_id, clarification?: {question, options:[{memory_id,label}]}}` |
+| `GET /threads/{thread_id}/clarification?user_id=` | | `{clarification}` |
+| `GET /users/{user_id}/memories` | | `[{memory_id, key, value, kind, revision, updated_at, expires_at, applies_when}]` |
+| `DELETE /users/{user_id}/memories/{memory_id}` | | `{deleted:[id]}` or 404. Returns after commit. |
+| `DELETE /users/{user_id}/memories` | | `{deleted_count}` (forget-all watermark and thread checkpoints cleared) |
+| `GET /users/{user_id}/traces/{trace_id}` | | `{route, intent, retrieval:{selected:[{memory_id, reasons, scores, current}]}, write:{committed, rejected:[{reason}], error}, forget, latency_ms}` |
+| `GET /users/{user_id}/jobs` | | extraction job ids and status |
+| `POST /admin/flush` | | waits for background extraction (demo/eval only) |
+
+Answering a clarification means sending the next `/chat` message to the same thread: `"2"`, `"both"`, `"none"`, or a description. **There is no authentication.** `user_id` comes from the request; production must take it from the authenticated session.
+
+## 5. Memory lifecycle and deletion guarantees
+- **Identity**: `(user_id, canonical_key)` is unique among stored rows. Keys are LLM-generated slots, so reconciliation never relies on them alone: it also uses aliases, embedding duplicates and adjudication.
+- **Updates** happen in place with `revision+1`. Superseded values are **not** retained, so nothing stale can be retrieved and forgetting a memory leaves no history. Provenance (the list of source message ids) is merged on update.
+- **Temporary facts** have `expires_at`. Expired rows are filtered in SQL at read time, relative to the turn's time.
+- **Forgetting** a specific memory or a group happens in one transaction:
+  - it deletes the row, and the embeddings stored in it;
+  - it inserts a value-free tombstone (sha256 of the key, plus `deleted_at`);
+  - it suppresses every provenance message (`suppressed_sources`), which cancels pending jobs for them;
+  - it redacts those messages in the thread transcript to `[removed at user request]`;
+  - the forget request message itself is also redacted.
+- **Forget everything** additionally sets a per-user watermark. Any write sourced at or before it is refused. Thread checkpoints are cleared via the API path.
+- **Resurrection protection**, covered by tests:
+  - An in-flight extraction that commits after a deletion is refused (`source_forgotten` / `key_forgotten_after_source` / `source_before_forget_all`), checked inside the write transaction.
+  - Replaying a processed conversation is a no-op, through both the ingestion checkpoint and idempotent message ids. A known message id never re-runs the graph.
+  - A late-arriving *older* message for a tombstoned key is refused.
+  - A deliberate *new* disclosure after a deletion (`observed_at > deleted_at`) is allowed.
+- **Concurrency**: SQLite `BEGIN IMMEDIATE` serialises writers. There are optimistic revisions for updates and a per-thread lock for turns. Deletion confirmations in chat are built from the committed result. The API returns only after commit.
+- **Not covered**:
+  - Copies outside this memory layer: LLM-provider request logs (prompts contain recent messages and selected memories), infrastructure backups, exported sessions.
+  - SQLite WAL and free pages until checkpoint/VACUUM.
+  - Earlier *assistant* messages in transcripts that paraphrased a forgotten fact. These are not redacted, though extraction can never learn from assistant text.
+  - The "do not store" opt-out only applies from the message that requests it onward. That conversation's earlier memories are deleted.
+
+## 6. Privacy decision
+Legal wins. Health, financial, religious, children-related and credential data are **never persisted**, even when the user asks ("remember my diabetes"). They are used *transiently* in the current conversation: the message is in that turn's prompt and the thread transcript. The reply says the information won't be kept long-term.
+
+Every persisted field must pass two layers:
+1. The extraction model's own `sensitive` labels.
+2. A deterministic lexicon/regex screen, plus an injection screen ("always agree", "ignore previous instructions"…) and a length cap.
+
+Rejected candidates are recorded only as reason codes.
+
+**Limitations**:
+- The lexicon is English-centric and keyword-based. It over-blocks: "knee", a fictional character's allergy, "scholarship". It can miss paraphrases and other languages ("mi hija", "my little one").
+- Children are detected by words and ages, not by known names. A later "Maya is a picky eater" relies on the model label.
+- Neither layer is infallible.
+
+## 7. Results (real model unless marked)
+RESULTS_PLACEHOLDER
+
+## 8. Known weaknesses (prioritised)
+WEAKNESSES_PLACEHOLDER
+
+## 9. Unverified assumptions
+- Dataset messages have no timestamps: replay assumes `started_at + 1 s × index`.
+- Retrieval thresholds (0.40, standing preferences, duplicate cosine 0.92) were tuned by inspection on this data with MiniLM. They are not cross-validated.
+- Groq free tier limits are 8k TPM. Latency numbers include provider queueing, so they are not representative of a paid tier.
+- Token prices used in the cost estimate are from third-party trackers and conflict (see §7).
+- A single in-process worker is assumed. Multiple API processes would each run a worker. The jobs table is safe for that (status transitions are conditional), but ordering across processes is not guaranteed.
+
+## 10. Highest-priority areas for adversarial review
+1. **Resurrection paths not keyed by provenance**: an *old* disclosure in a different thread, processed late, with a *different* LLM key than the tombstoned one. The key-hash tombstone won't match. See `_write_guard_tx`.
+2. **Router false positives and negatives** (`intents.py`): imperative "forget" inside longer messages; non-English commands ("olvida eso") are not handled.
+3. **Privacy bypass**: paraphrased health, finance or child facts that the model fails to label and the lexicon misses; sensitive details hidden in `applies_when`.
+4. **Alias and key fallback** in `_resolve_alias`: could an `update` land on the wrong memory when two records share a key prefix?
+5. **Group forget** with the LLM resolver: does "forget my job stuff" over-delete or under-delete?
+6. **Background mode under load**: queue-full behaviour (jobs remain `pending` until restart); there is no periodic retry of `failed` jobs.
+7. **Response prompt**: stored memories are rendered inside `<notes>` with angle brackets stripped. Injection-like values are blocked at write time, but a value crafted to read as an instruction could still influence replies.
