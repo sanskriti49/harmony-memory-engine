@@ -111,6 +111,9 @@ def plan_operations(
             plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
             continue
 
+        if p.action == "update" and target is not None and not p.key:
+            # Smaller models often omit the key on an update; the validated target defines the slot.
+            p = p.model_copy(update={"key": target.canonical_key})
         if not p.key or not p.value.strip():
             plan.reject(p, "malformed")
             continue

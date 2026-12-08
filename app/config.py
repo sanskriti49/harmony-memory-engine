@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_timeout_s: float = 30.0
     llm_max_retries: int = 2
+    # Longest provider Retry-After we will sleep for before giving up on a call.
+    llm_max_retry_wait_s: float = 30.0
 
     # "background": ordinary extraction runs after the reply on a worker thread.
     # "sync": extraction completes before the turn returns (deterministic eval).

@@ -52,7 +52,8 @@ def _services(args, db_dir: Path, name: str):
                    checkpoint_db_path=str(db_dir / (name + '.ckpt')),
                    llm_provider=args.provider, llm_model=args.model,
                    llm_extraction_model=args.extraction_model or "",
-                   extraction_mode="sync", llm_max_retries=8)
+                   extraction_mode="sync", llm_max_retries=8,
+                   llm_max_retry_wait_s=65.0)
     return build_services(cfg)
 
 

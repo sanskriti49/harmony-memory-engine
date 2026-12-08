@@ -94,6 +94,20 @@ def test_update_by_alias_and_invalidate(svc):
     assert svc.engine.list_memories("u1")[0].revision == 2
 
 
+def test_update_without_key_inherits_target_slot(svc):
+    # observed with gpt-oss-20b: update proposals with a valid target but an empty key
+    svc.llm.add("extraction", extraction(
+        prop(key="preference.units.distance", value="Prefers miles", evidence="I use miles")))
+    say(svc, "I use miles for running")
+    svc.llm.add("extraction", lambda msgs: extraction(
+        prop(action="update", target=_alias(msgs, "Prefers miles"), key="",
+             value="Prefers kilometres", evidence="switch to kilometres")))
+    say(svc, "I've decided to switch to kilometres", t=5)
+    mems = svc.engine.list_memories("u1")
+    assert [(m.canonical_key, m.value, m.revision) for m in mems] == [
+        ("preference.units.distance", "Prefers kilometres", 2)]
+
+
 def _alias(msgs, value):
     for line in msgs[-1]["content"].splitlines():
         if value in line:

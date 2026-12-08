@@ -31,6 +31,7 @@ def build_llm(cfg: Settings):
             model=cfg.llm_model,
             timeout_s=cfg.llm_timeout_s,
             max_retries=cfg.llm_max_retries,
+            max_retry_wait_s=cfg.llm_max_retry_wait_s,
             name=provider,
         )
     raise ValueError(f"Unknown LLM_PROVIDER '{cfg.llm_provider}'.")
