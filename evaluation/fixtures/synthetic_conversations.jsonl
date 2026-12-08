@@ -1,0 +1,5 @@
+{"conversation_id": "syn_02", "user_id": "syn_u1", "started_at": "2026-10-05T10:00:00+00:00", "messages": [{"role": "user", "content": "I moved to Pune last week."}, {"role": "assistant", "content": "Congrats on the move!"}]}
+{"conversation_id": "syn_01", "user_id": "syn_u1", "started_at": "2026-10-01T09:00:00+00:00", "messages": [{"role": "user", "content": "I live in Mumbai and I am vegetarian."}, {"role": "assistant", "content": "Noted!"}]}
+{"conversation_id": "syn_03", "user_id": "syn_u2", "started_at": "2026-10-06T12:00:00+00:00", "messages": [{"role": "user", "content": "I am working on Project Alpha and Project Beta."}, {"role": "assistant", "content": "Got it."}]}
+{"conversation_id": "syn_04", "user_id": "syn_u1", "started_at": "2026-10-07T15:00:00+00:00", "messages": [{"role": "user", "content": "Forget that I am vegetarian."}, {"role": "assistant", "content": "Done, forgotten."}]}
+{"conversation_id": "syn_05", "user_id": "syn_u2", "started_at": "2026-10-08T08:00:00+00:00", "messages": [{"role": "user", "content": "For this week only, keep replies under 3 bullets."}, {"role": "assistant", "content": "Sure."}]}
