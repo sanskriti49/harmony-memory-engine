@@ -1,0 +1,21 @@
+{
+  "description": "Human-authored expected final memory state for synthetic_conversations.jsonl",
+  "users": {
+    "syn_u1": {
+      "must_have": {
+        "location.city": "Pune"
+      },
+      "must_not_have": [
+        "diet.preference"
+      ]
+    },
+    "syn_u2": {
+      "must_have": {
+        "projects.active": "Project Alpha, Project Beta"
+      },
+      "must_not_have": [
+        "location.city"
+      ]
+    }
+  }
+}
