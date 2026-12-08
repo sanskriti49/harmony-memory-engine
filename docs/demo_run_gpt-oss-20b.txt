@@ -1,0 +1,115 @@
+provider=groq model=openai/gpt-oss-20b extraction_mode=background
+
+1) Learn a preference
+[alice @ t_ad9e292ad01f] USER: I'm training for a 10k. By the way, I think in kilometres, never miles.
+  ASSISTANT (ok): That’s great! A 10 km race is a solid distance—about 6.2 mi, but we’ll keep everything in kilometres. Here’s a simple 4‑week plan to get you ready, assuming you’re already running a few times a week and can comfortably cover 5 km without stopping.
+
+| Week | Mon | Tue | Wed | Thu | Fri | Sat | Sun |
+|------|-----|-----|-----|-----|-----|-----|-----|
+| 1 | 5 km easy run | Rest | 3 km tempo (comfortably hard) | Rest | 5 km easy | 8 km long run | Rest |
+| 2 | 5 km easy | Rest | 4 km tempo | Rest | 5 km easy | 9 km long | Rest |
+| 3 | 5 km easy | Rest | 4 km tempo | Rest | 5 km easy | 10 km long | Rest |
+| 4 | 5 km easy | Rest | 3 km tempo | Rest | 5 km easy | 12 km long | Rest |
+
+**Key points**
+
+1. **Easy runs** – keep the pace conversational; you’re building mileage, not speed.  
+2. **Tempo runs** – aim for about 80–85 % of your maximum heart rate or a pace you could sustain for ~30 min in a race.  
+3. **Long runs** – increase distance by ~1 km each week. Keep the pace 1–2 km/h slower than your tempo pace.  
+4. **Rest days** – essential for recovery. If you feel sore, add a light walk or gentle stretch.  
+5. **Cross‑training** – on a rest day you can do 20–30 min of cycling, swimming, or strength work (focus on core, glutes, and hamstrings).  
+6. **Nutrition & hydration** – stay hydrated, and fuel with a balanced mix of carbs, protein, and healthy fats.  
+7. **Race week** – taper: 3 km easy, 2 km easy, 1 km easy, then race day.  
+
+**Race day tips**
+
+- Warm up: 10–15 min light jog + dynamic stretches.  
+- Pace: Start a bit slower than your goal pace; you’ll feel stronger in the second half.  
+- Hydration: Sip water or an electrolyte drink every 20–30 min if you’re running in warm weather.  
+- Post‑race: Cool down, stretch, and refuel with a protein‑carb snack within 30 min.
+
+Let me know if you’d like a more detailed weekly schedule, specific tempo paces based on your current 5 km time, or any other help!
+  memories[alice] = ['Prefers kilometres for running distances']
+
+2) Use it in a separate conversation
+[alice @ t_7255ad83adda] USER: How long should my long run be this weekend?
+  ASSISTANT (ok): It depends on where you are in your training cycle, but a good rule of thumb for a weekend long run is to aim for about 20 %–25 % more distance than your average weekly mileage.  
+
+**Quick guide**
+
+| Current average weekly mileage | Suggested long‑run distance |
+|-------------------------------|-----------------------------|
+| 30 km | 36–38 km |
+| 40 km | 48–50 km |
+| 50 km | 60–62 km |
+| 60 km | 72–75 km |
+
+If you’re on a specific program (e.g., a marathon build, half‑marathon prep, or a speed‑focused plan), let me know the details and I can fine‑tune the recommendation. Also consider the terrain, weather, and how you’re feeling—if you’re feeling a bit sore, a 10–15 % bump might be enough.
+  trace.retrieval: [{"id": "8af9627f", "reasons": ["content_match", "domain:fitness,measurement"], "final": 0.622, "current": {"value": "Prefers kilometres for running distances", "revision": 1, "changed_since": false}}]
+3) Correct it
+[alice @ t_7255ad83adda] USER: Actually my new watch only shows miles, so I've switched to miles now.
+  ASSISTANT (ok): Got it—let’s work in miles.  
+A common “long‑run” rule is to run about 20 %–25 % longer than your average weekly mileage.  
+Here’s a quick conversion table (rounded to the nearest 0.5 mile) and a few extra tips.
+
+| Avg. weekly mileage (miles) | Suggested long‑run distance (miles) |
+|------------------------------|-------------------------------------|
+| 18 mi (≈ 29 km) | 22–23 mi |
+| 25 mi (≈ 40 km) | 30–32 mi |
+| 32 mi (≈ 52 km) | 38–40 mi |
+| 40 mi (≈ 64 km) | 48–50 mi |
+
+**How to decide the exact number**
+
+1. **Current fitness level** – If you’re new to long runs, stay on the lower end of the range.  
+2. **Training phase** – In a marathon build, you might push toward the higher end; in a speed‑focused block, keep it a bit shorter.  
+3. **Terrain & weather** – Rough trails or hot days can justify a 10 % reduction.  
+4. **Recovery** – If you’re feeling sore or have a hard week, aim for the lower bound.
+
+**Example**  
+If your current weekly mileage is 30 mi, a 20 % increase gives 36 mi.  
+If you’re comfortable, you could stretch to 38 mi (25 % increase).  
+
+Let me know if you have a specific goal (e.g., marathon, half‑marathon) or any constraints, and I can fine‑tune the recommendation.
+  trace.retrieval: [{"id": "8af9627f", "reasons": ["content_match", "domain:measurement"], "final": 0.71, "current": {"value": "Prefers miles for running distances", "revision": 2, "changed_since": true}}]
+  memories[alice] = ['Prefers miles for running distances']
+
+4) Retrieve the updated value in another new conversation
+[alice @ t_2eb65c641faf] USER: Suggest a distance for an easy recovery run.
+  ASSISTANT (ok): For an easy recovery run, aim for about **3–4 miles**. That’s long enough to get the blood flowing and help flush out any muscle soreness, but short enough to keep the effort light and comfortable.
+  trace.retrieval: [{"id": "8af9627f", "reasons": ["content_match", "domain:fitness,measurement"], "final": 0.627, "current": {"value": "Prefers miles for running distances", "revision": 2, "changed_since": false}}]
+5) Forget it conversationally
+[alice @ t_2eb65c641faf] USER: forget that
+  ASSISTANT (clarification_needed): Which of these should I forget? (1) Prefers miles for running distances You can say a number, 'all', or 'none'.
+[alice @ t_2eb65c641faf] USER: 1
+  ASSISTANT (ok): Done. I've forgotten that.
+  trace.forget: {'deleted_ids': ['8af9627f-6f15-4161-8c30-2256c17d508f'], 'requested': ['8af9627f-6f15-4161-8c30-2256c17d508f']}
+  memories[alice] = []
+
+6) Verify it stays absent
+[alice @ t_a5776d83488b] USER: What do you remember about me?
+  ASSISTANT (ok): I don't have anything saved about you right now.
+[alice @ t_a5776d83488b] USER: Suggest a distance for a tempo run.
+  ASSISTANT (ok): A good distance for a tempo run depends on how long you’re comfortable running and what you’re training for, but a solid, general guideline is:
+
+**5 – 8 kilometres (3 – 5 miles)**
+
+- **If you’re a beginner or just getting back into running:** Aim for the lower end (5 km). This keeps the effort manageable while still giving you that sustained “tempo” feel.
+- **If you’re an intermediate runner or training for a half‑marathon or marathon:** Target the higher end (7–8 km). This length helps build the aerobic base and mental stamina needed for longer races.
+- **If you’re a seasoned runner or doing a speed‑focused tempo session:** You can push to 10 km or more, but keep the pace steady and avoid going into a hard‑effort zone.
+
+**Key points to keep in mind:**
+
+1. **Warm‑up & cool‑down:** 10–15 min easy jog + dynamic stretches before, and 10 min easy jog + static stretches after.
+2. **Pacing:** Aim for about 80–90 % of your 5‑k race pace (or roughly 1–2 min slower per mile than your 10‑k pace). It should feel “comfortably hard” – you can speak in short sentences, but not sing.
+3. **Frequency:** 1–2 tempo runs per week is enough to reap the benefits without over‑training.
+4. **Progression:** Add 0.5–1 km every 2–3 weeks, or increase the tempo portion of a longer run (e.g., 10 km total with 6 km at tempo pace).
+
+Feel free to tweak the distance to match your current fitness level and training goals!
+7) Another user cannot access alice's memories
+[bob @ t_c41aac7e309d] USER: What do you remember about me?
+  ASSISTANT (ok): I don't have anything saved about you right now.
+  memories[bob] = []
+
+
+LLM usage: {"calls": {"response": 5, "extraction": 7}, "prompt_tokens": {"response": 1302, "extraction": 8382}, "completion_tokens": {"response": 1679, "extraction": 529}, "failures": {}}

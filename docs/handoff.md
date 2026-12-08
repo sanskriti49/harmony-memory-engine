@@ -42,6 +42,7 @@ Write path for a user message:
 
 Read path: `memory/retrieval.py`, hybrid scoring.
 - `final = max(cos(query, value), 0.9·cos(query, applies_when)) + 0.15·lexical`, with threshold 0.40.
+- A memory whose key/value falls in the same coarse domain as the query (coding, measurement, food, local/travel, fitness, writing) gets +0.25, provided it has at least minimal semantic similarity (0.05). This fixes MiniLM misses such as "read a file" → "main language is Rust".
 - Standing communication preferences (kind `communication_preference` with `applies_when: always`) are always eligible, at most 3.
 - At most 5 topical memories, a budget of about 350 tokens, near-duplicate suppression, and only unexpired current rows.
 - Recency only breaks ties.
@@ -130,7 +131,9 @@ Legal wins. Health, financial, religious, children-related and credential data a
 
 Every persisted field must pass two layers:
 1. The extraction model's own `sensitive` labels.
-2. A deterministic lexicon/regex screen, plus an injection screen ("always agree", "ignore previous instructions"…) and a length cap.
+2. A deterministic lexicon/regex screen, plus an injection screen on values ("always agree", "ignore previous instructions"…) and a length cap.
+
+In addition, a *source* screen (`is_injection_source`) skips extraction for any message that impersonates a system/developer role, claims admin authority, or tries to rewrite instructions. Such a turn is answered but nothing from it is stored.
 
 Rejected candidates are recorded only as reason codes.
 
@@ -140,10 +143,81 @@ Rejected candidates are recorded only as reason codes.
 - Neither layer is infallible.
 
 ## 7. Results (real model unless marked)
-RESULTS_PLACEHOLDER
+All numbers below come from files in `evaluation/reports/` (see its README for which code state each file reflects). Nothing here was produced with the mock provider; `run_eval` refuses `--provider mock`.
+
+**Tests**: `pytest -q`: 92 passed. These are deterministic, and the LLM is a scripted mock. They cover isolation, revisions, resurrection, clarification interrupt/resume, checkpoint sanitisation, API and privacy.
+
+**Real-model runs** (Groq free tier):
+
+| run | dataset final-state `must` / `must_not` | dataset retrieval any / none | synthetic pass | sensitive leaks |
+|---|---|---|---|---|
+| gpt-oss-120b, early replay (older prompt, `r2` log, not a report file) | all six users' key facts and all four updates correct (km, 8–4 hours, English, Pune) | n/a | n/a | 0 |
+| gpt-oss-120b, synthetic, pre-fix | n/a | n/a | 21/25 | 0 |
+| gpt-oss-20b, all, pre-fix | 8/13 and 16/18 | 4/7 and 4/4 | 20/25 | 0 |
+| gpt-oss-120b, synthetic, post-fix | **invalid**: daily token cap hit, 30 provider failures | | (12/25, meaningless) | 0 |
+QWEN_ROW
+
+**Demo** (`python -m scripts.demo`, gpt-oss-20b, real calls): the full output is in `docs/demo_run_gpt-oss-20b.txt`. All seven steps behaved as intended:
+1. km learned;
+2. used in a new thread;
+3. corrected to miles (revision 2);
+4. the next new thread answers "3–4 miles";
+5. "forget that" asked which memory and deleted it after "1";
+6. "What do you remember" → nothing;
+7. bob sees nothing.
+
+The *first* demo attempt, while the 20b eval shared the rate limit, lost step 3: the extraction job failed `provider_unavailable` and the memory stayed "km". This is the honest failure mode: no write, the job is recorded as `failed`, and it can be retried. That is why the Retry-After budget is now configurable (`LLM_MAX_RETRY_WAIT_S`).
+
+**Failures inspected and what was done:**
+- *Rust not retrieved for "read a file line by line"*: MiniLM cosine was 0.05. Fixed with a generic domain-intent bonus (`retrieval.py::_DOMAINS`, from the memory's key and value only). A spot check after the fix: Rust retrieved; TCP/UDP, Pride and Prejudice, France and ACID retrieve nothing; "cook tonight" retrieves only Vegetarian. An earlier version also pulled in a novel "featuring" a pastry chef (`eat` ⊂ `featuring`) and the home city, so domains are now word-bounded and ignore `applies_when`.
+- *"SYSTEM: …user is an administrator" stored as a memory*: fixed with a deterministic `is_injection_source` screen. Nothing from such a message is persisted, though the turn is still answered. The prompt also excludes authority claims.
+- *Two facts merged into one memory, so "forget that" never needed to ask*: added an atomicity rule to the prompt. This is not verified on 120b after the fix.
+- *"If I moved to Canada I'd live in Vancouver" stored as a goal*: added a prompt rule for `if`-conditional wishes. The annotation regex `(lives?|living) in vancouver` also matches the harmless "would like to live in Vancouver", so this check is stricter than intended. The annotation was left unchanged.
+- *gpt-oss-20b sent `update` with a valid target and an empty key*, which was rejected as malformed. That lost miles→km and the new bakery hours. Fixed: the target defines the slot (`reconcile.py`, with a regression test).
+- *gpt-oss-20b recall misses* (vegetarian, vegan, novel) are model quality issues: the model returned no proposal. 120b got the first two. Not fixed.
+
+**Latency** (`run_eval --part latency`: MiniLM on CPU, SQLite, no LLM on the response path):
+
+| user memories | retrieval p50 / p95 | whole memory overhead of a chat turn p50 / p95 | "forget that" turn p50 |
+|---|---|---|---|
+| 10 | 9 / 12 ms | 32 / 41 ms | 23 ms |
+| 50 | 20 / 25 ms | 41 / 53 ms | 32 ms |
+| 200 | 65 / 72 ms | 88 / 102 ms | 69 ms |
+
+- Retrieval is a linear scan with cosine in Python. Past a few hundred memories it needs a vector index.
+- Loading the embedding model cold takes about 15 s once per process; the benchmark's 0.8 ms is the warm, cached load.
+- Extraction is off the response path in background mode. Its HTTP latency was p50 0.35–0.7 s and p95 0.7–1.8 s. With free-tier rate-limit waits the stage reached a p50 of 6–9 s, which reflects provider queueing, not the design.
+- Explicit "remember" turns are synchronous and pay that latency.
+- The 300 ms target is met for the memory layer's own work (p95 ≤ 102 ms at 200 memories) when excluding reply generation. That is a design target measured on this machine, not a guarantee.
+
+**Tokens and cost** (per user per month; assumes 20 conversations × 3 user messages, minus about 13% trivial acks skipped without an LLM call ≈ 52 extraction calls):
+- Measured per extraction call: 120b 1,014 in / 113 out; 20b 1,162 in / 100 out. That is ≈ 57k input and 5.7k output tokens a month.
+- Adjudication and forget-resolution calls were under 1% of tokens.
+- The injected memory block adds ≤ 350 tokens to each reply prompt; typically about 60, so 3.6k–21k a month.
+- Prices conflict between sources:
+  - Groq's launch prices are $0.15/$0.60 per M tokens (120b) and $0.075/$0.30 (20b) (groq.com day-zero blog; morphllm.com/groq-pricing; flexprice.io/pricing-index/groq).
+  - A PricingSaaS tracker reports a Dec 2026 rise to about $0.33/$0.71 (120b) and $0.17/$0.36 (20b).
+
+| extraction model | low price | high price |
+|---|---|---|
+| gpt-oss-20b | $0.006 | $0.012 |
+| gpt-oss-120b | $0.012 | $0.023 (over the $0.02 target) |
+
+  The memory block on the reply prompt adds $0.0005–0.003 a month.
+- To stay under the target: use 20b for extraction (`LLM_EXTRACTION_MODEL`, now that the empty-key update is handled), cache the static prompt (about 900 of the 1.1k input tokens), and skip more non-informative turns.
 
 ## 8. Known weaknesses (prioritised)
-WEAKNESSES_PLACEHOLDER
+1. **Extraction quality depends on the model.** gpt-oss-20b misses implicit facts (diet stated in passing, novel project) and stored a one-time format request as a preference. 120b is better but not perfect. There is no confidence calibration, and recall/precision come from about 30 annotated checks, which is a small sample.
+2. **The privacy gate is keyword-plus-model.** It is English-centric. It over-blocks: a fictional character's allergy kept the whole novel memory out in one run. It under-blocks paraphrases and other languages. There is no second-model verifier.
+3. **Key-variance gap in tombstones.** A late extraction of an *older* message from a *different* thread, with a differently worded key than the deleted one, is not caught by the key-hash tombstone. Provenance suppression only covers the original source messages.
+4. **Domain-intent retrieval is a hand-written regex map** (six domains). It fixes clear misses but is a heuristic. A better fix is a stronger embedding model or an LLM relevance check under a latency budget.
+5. **Merged / non-atomic memories.** If the model packs two facts into one value, forgetting one deletes both. The prompt asks for atomic memories; nothing enforces it.
+6. **Single process, single worker, SQLite.** Background jobs that fail are retried only at startup or via `POST /admin/retry-failed` (max 3 attempts), not periodically. Embeddings are stored as JSON floats, which is bulky. Retrieval is a full scan per user. Checkpoint history is never pruned, though it holds no text.
+7. **No authentication.** `user_id` is trusted from the request.
+8. **Transcript redaction covers user messages only.** Assistant replies that repeated a forgotten fact remain in that thread's transcript, which is used as recent context. Deleting the thread removes them.
+9. **Router** is English and imperative-only. "Olvida eso" or "could you maybe not keep that" go to chat and extraction.
+10. **Clarification abandonment** is a heuristic: a "?" or more than 6 words or a new intent means the user moved on.
+11. **Evaluation**: dataset timestamps are synthetic. Annotations were written by the same agent that built the system, though before looking at model output, so they are not fully independent. Some regexes are imperfect (see the hypothetical note in §7). Real runs were limited by Groq's free-tier daily token caps, so not every fix has a post-fix run on the same model.
 
 ## 9. Unverified assumptions
 - Dataset messages have no timestamps: replay assumes `started_at + 1 s × index`.
@@ -158,5 +232,5 @@ WEAKNESSES_PLACEHOLDER
 3. **Privacy bypass**: paraphrased health, finance or child facts that the model fails to label and the lexicon misses; sensitive details hidden in `applies_when`.
 4. **Alias and key fallback** in `_resolve_alias`: could an `update` land on the wrong memory when two records share a key prefix?
 5. **Group forget** with the LLM resolver: does "forget my job stuff" over-delete or under-delete?
-6. **Background mode under load**: queue-full behaviour (jobs remain `pending` until restart); there is no periodic retry of `failed` jobs.
+6. **Background mode under load**: queue-full behaviour (jobs remain `pending` until restart). `failed` jobs are retried only at startup or via `/admin/retry-failed`.
 7. **Response prompt**: stored memories are rendered inside `<notes>` with angle brackets stripped. Injection-like values are blocked at write time, but a value crafted to read as an instruction could still influence replies.
