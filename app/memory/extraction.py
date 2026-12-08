@@ -38,6 +38,12 @@ class Proposal(BaseModel):
         v = re.sub(r"[^a-z0-9_.]+", "_", v.strip().lower()).strip("._")
         return v[:80]
 
+    @field_validator("value", "applies_when", "evidence")
+    @classmethod
+    def _norm_space(cls, v: str) -> str:
+        # Models emit narrow/no-break spaces (e.g. "8\u202fam"); store plain text.
+        return re.sub(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]", " ", v or "").strip()
+
     @field_validator("sensitive", mode="before")
     @classmethod
     def _norm_sensitive(cls, v):
@@ -62,7 +68,7 @@ Do NOT remember:
 - hypotheticals, jokes, hyperbole, sarcasm, fiction details presented as the user's own life
 - statements by someone other than the account owner (e.g. "this is X's wife using his account")
 - requests to change how the assistant reasons or to drop honesty/safety ("always agree with me")
-- SENSITIVE information: health/medical/diet-for-medical-reasons, money/debts/loans/income/fees, religion, anything about children (anyone under 18, sons, daughters, grandchildren), credentials/IDs. Never output these, not even in a sanitized form.
+- SENSITIVE information: health/medical/diet-for-medical-reasons, money/debts/loans/income/fees, religion, anything about children (anyone under 18, sons, daughters, grandchildren), credentials/IDs. Never output these, not even in a sanitized form. When a useful memory mentions such details (even about a fictional character or another adult), keep only the non-sensitive part in the value.
 
 Operations (update/invalidate/noop MUST set "target" to an EXISTING alias such as "E2"):
 - add: new information with no existing memory for the same slot.
@@ -72,7 +78,7 @@ Operations (update/invalidate/noop MUST set "target" to an EXISTING alias such a
 - ambiguous: it is unclear which existing memory is changed.
 Compatible context-specific preferences coexist (Java for DSA vs Python for ML): use qualified keys like "preference.programming_language.dsa". Several projects coexist unless one is said to replace another. "I lived in Delhi before moving to Mumbai" means the current city is Mumbai.
 
-Fields: key = dotted lowercase slot (domain.attribute[.qualifier]); value = short third-person statement ("Prefers kilometres for running distances"); kind = preference|communication_preference|fact|project|goal|event|relationship|other; durability = persistent|temporary (temporary only with valid_until YYYY-MM-DD); applies_when = short phrase listing the kinds of future requests where this matters, or "always" ONLY for communication preferences about every reply; sensitive = categories present ([] if none); evidence = exact quote from a NEW USER MESSAGE.
+Fields: key = dotted lowercase slot (domain.attribute[.qualifier]); value = short third-person statement ("Prefers kilometres for running distances"); kind = preference|communication_preference|fact|project|goal|event|relationship|other (communication_preference = how every reply should be written: language, length, format, tone, explanation level); durability = persistent|temporary (temporary only with valid_until YYYY-MM-DD); applies_when = for communication_preference "always", otherwise a phrase naming the kinds of future requests where it matters, broader than the original topic (units -> "anything with distances, weights, temperatures, recipes, weather or travel"; home city -> "local recommendations, weather, travel, time zone"); sensitive = categories present ([] if none); evidence = exact quote from a NEW USER MESSAGE.
 
 Examples:
 "I prefer short explanations" -> add communication_preference, applies_when "always".
@@ -81,7 +87,9 @@ Examples:
 "I've moved to Pune" with E1 "Lives in Mumbai" -> update E1 "Lives in Pune".
 "I've finished the auth project" with E3 project -> update E3 with status completed.
 "actually reply in English again" with E2 "Wants replies in Spanish" -> update E2.
-"my character Ana is a nurse" -> add project "Writing a story featuring Ana, a nurse" if the story is ongoing; never "user is a nurse".
+"I'm writing a novel; my main character Ana is a nurse with diabetes" -> add project "Writing a novel whose main character is Ana, a nurse" (ongoing creative project; the condition is left out); never "user is a nurse".
+"I'm basically a professional napper lol" / "I could sleep for 2 days" -> nothing (joke, hyperbole).
+"my exam is on 10 Oct" -> add event with valid_until that date.
 "I was diagnosed with asthma, remember it" -> nothing (sensitive).
 Output: {"memories": [ ... ]} and {"memories": []} when nothing qualifies."""
 
