@@ -21,6 +21,7 @@ from app.memory.embeddings import Embedder
 from app.memory.extraction import Proposal, extract
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
+from app.memory.text import is_trivial_ack
 from app.storage.sqlite_repo import (
     DuplicateKeyError,
     MemoryNotFoundError,
@@ -137,6 +138,9 @@ class MemoryEngine:
                               [m["content"] for m in usable], observed, now or observed)
         if not usable:
             batch.skipped_reason = "no_storable_user_message"
+            return batch
+        if all(is_trivial_ack(m["content"]) for m in usable):
+            batch.skipped_reason = "trivial_ack"  # saves an LLM call; nothing memorable
             return batch
         if self.repo.thread_do_not_store(user_id, thread_id):
             batch.skipped_reason = "thread_do_not_store"

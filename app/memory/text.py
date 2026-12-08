@@ -46,3 +46,18 @@ def is_grounded(evidence: str, sources: list[str]) -> bool:
     ev_toks = tokens(evidence)
     src = set(tokens(" ".join(sources)))
     return len(ev_toks) >= 3 and sum(t in src for t in ev_toks) / len(ev_toks) >= 0.85
+
+
+_ACKS = frozenset("""ok okay k kk yes yeah yep yup no nope nah sure thanks thank you thx ty cheers great good nice
+cool perfect fine awesome lovely later bien gracias vale si lol haha hah lmao hmm hm ah oh wow done got it
+noted right alright all right sounds good good ideas great ideas makes sense will do bye hi hello hey""".split())
+
+
+def is_trivial_ack(text: str) -> bool:
+    """True for pure acknowledgements/greetings ("perfect", "ok thanks", "Gracias!").
+
+    Deliberately exact: every token must be an acknowledgement word, so short
+    disclosures like "I'm vegan" are never skipped.
+    """
+    toks = tokens(text)
+    return 0 < len(toks) <= 4 and all(t in _ACKS for t in toks)

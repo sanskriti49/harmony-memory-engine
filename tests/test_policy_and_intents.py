@@ -79,3 +79,13 @@ def test_grounding_requires_user_text():
     # A fact asserted only by the assistant cannot be grounded in user text.
     assert not is_grounded("you must be a teacher", ["I grade papers all day"])
     assert not is_grounded("lives in Paris", ["I visited Rome last year"])
+
+
+@pytest.mark.parametrize("text,trivial", [
+    ("perfect", True), ("Gracias!", True), ("ok thanks", True), ("good ideas", True), ("later", True),
+    ("I'm vegan", False), ("lol yes. btw I'm basically a professional napper", False), ("Fine.", True),
+    ("no, Pune", False),
+])
+def test_trivial_ack_filter(text, trivial):
+    from app.memory.text import is_trivial_ack
+    assert is_trivial_ack(text) is trivial
