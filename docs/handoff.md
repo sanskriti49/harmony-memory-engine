@@ -155,7 +155,8 @@ All numbers below come from files in `evaluation/reports/` (see its README for w
 | gpt-oss-120b, synthetic, pre-fix | n/a | n/a | 21/25 | 0 |
 | gpt-oss-20b, all, pre-fix | 8/13 and 16/18 | 4/7 and 4/4 | 20/25 | 0 |
 | gpt-oss-120b, synthetic, post-fix | **invalid**: daily token cap hit, 30 provider failures | | (12/25, meaningless) | 0 |
-QWEN_ROW
+
+A post-fix rerun on another Groq model (qwen/qwen3.8-27b) was started and then deliberately stopped because of free-tier daily quota. The post-fix code is therefore covered by unit tests and the real-model demo only, with no full real-model evaluation.
 
 **Demo** (`python -m scripts.demo`, gpt-oss-20b, real calls): the full output is in `docs/demo_run_gpt-oss-20b.txt`. All seven steps behaved as intended:
 1. km learned;
