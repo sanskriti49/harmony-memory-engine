@@ -11,12 +11,15 @@ from __future__ import annotations
 import json
 import re
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 T = TypeVar("T", bound=BaseModel)
+_turn_usage: ContextVar[dict | None] = ContextVar("turn_usage", default=None)
 
 
 class LLMError(Exception):
@@ -53,6 +56,24 @@ class LLMUsage:
             samples.append(ms)
             if len(samples) >= 4096:
                 del samples[:2048]
+        scoped = _turn_usage.get()
+        if scoped is not None:
+            stage = scoped.setdefault(purpose, {"calls": 0, "input_tokens": 0, "output_tokens": 0,
+                                                "provider_ms": 0.0})
+            stage["calls"] += 1
+            stage["input_tokens"] += prompt
+            stage["output_tokens"] += completion
+            stage["provider_ms"] += round(ms, 2)
+
+    @contextmanager
+    def capture(self):
+        """Attribute completed provider calls to one turn or job."""
+        span: dict = {}
+        token = _turn_usage.set(span)
+        try:
+            yield span
+        finally:
+            _turn_usage.reset(token)
 
     def record_attempt(self, purpose: str) -> None:
         with self._lock:

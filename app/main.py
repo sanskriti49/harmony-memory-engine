@@ -8,9 +8,12 @@ production it must come from the authenticated session, never the client body.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
+import sqlite3
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.config import settings
@@ -22,13 +25,21 @@ from app.storage.sqlite_repo import MemoryNotFoundError
 async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
         app.state.services = build_services(settings)
-    yield
-    svc = getattr(app.state, "services", None)
-    if svc is not None:
-        svc.engine.shutdown()
+    try:
+        yield
+    finally:
+        svc = getattr(app.state, "services", None)
+        if svc is not None:
+            svc.close()
+            app.state.services = None
 
 
 app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
+
+
+@app.exception_handler(sqlite3.Error)
+async def storage_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable."})
 
 
 def services(request: Request) -> Services:
@@ -40,8 +51,9 @@ def services(request: Request) -> Services:
 
 class ChatIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
-    thread_id: Optional[str] = None
+    thread_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=8000)
+    guest: bool = False
 
 
 class ChatOut(BaseModel):
@@ -50,6 +62,7 @@ class ChatOut(BaseModel):
     status: str
     trace_id: Optional[str] = None
     clarification: Optional[dict] = None
+    message_id: str
 
 
 class ThreadIn(BaseModel):
@@ -83,16 +96,38 @@ def new_thread(body: ThreadIn, svc: Services = Depends(services)) -> dict:
     return {"thread_id": svc.assistant.new_thread(body.user_id)}
 
 
+@app.get("/config")
+def public_config(svc: Services = Depends(services)) -> dict:
+    cfg = svc.cfg
+    return {"provider": cfg.llm_provider, "mode": cfg.extraction_mode,
+            "scripted": cfg.llm_provider == "mock",
+            "models": {"response": cfg.llm_response_model or cfg.llm_model,
+                       "extraction": cfg.llm_extraction_model or cfg.llm_model,
+                       "reconciliation": cfg.llm_reconciliation_model or cfg.llm_extraction_model or cfg.llm_model}}
+
+
+@app.post("/threads/{thread_id}/memory-opt-out")
+def memory_opt_out(thread_id: str, body: ThreadIn, svc: Services = Depends(services)) -> dict:
+    if svc.repo.thread_owner(thread_id) != body.user_id or svc.repo.thread_is_guest(body.user_id, thread_id):
+        raise HTTPException(404, "thread not found")
+    with svc.engine.user_lock(body.user_id):
+        removed = svc.repo.set_thread_do_not_store(body.user_id, thread_id)
+        svc.assistant.checkpointer.delete_thread(thread_id)
+    return {"thread_id": thread_id, "memory_enabled": False, "deleted_count": removed}
+
+
 @app.post("/chat", response_model=ChatOut)
 def chat(body: ChatIn, svc: Services = Depends(services)) -> ChatOut:
     """Send a message. If status == 'clarification_needed', answer by sending the next
     message to the same thread (e.g. "1", "both", "none")."""
     try:
-        r = svc.assistant.run_turn(body.user_id, body.thread_id, body.message)
+        if body.thread_id is not None and svc.repo.thread_owner(body.thread_id) != body.user_id:
+            raise MemoryNotFoundError("thread not found")
+        r = svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest)
     except MemoryNotFoundError:
         raise HTTPException(404, "thread not found")
     return ChatOut(thread_id=r.thread_id, reply=r.reply, status=r.status, trace_id=r.trace_id,
-                   clarification=r.clarification)
+                   clarification=r.clarification, message_id=r.message_id)
 
 
 @app.get("/threads/{thread_id}/clarification")
@@ -122,8 +157,9 @@ def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services
 
 @app.delete("/users/{user_id}/memories")
 def delete_all_memories(user_id: str, svc: Services = Depends(services)) -> dict:
-    n = svc.engine.delete_all(user_id)
-    svc.assistant.forget_thread_state(user_id)
+    with svc.engine.user_lock(user_id):
+        n = svc.engine.delete_all(user_id)
+        svc.assistant.forget_thread_state(user_id)
     return {"deleted_count": n}
 
 
@@ -134,19 +170,30 @@ def get_trace(user_id: str, trace_id: str, svc: Services = Depends(services)) ->
     tr = svc.repo.get_trace(user_id, trace_id)
     if tr is None:
         raise HTTPException(404, "trace not found")
+    current = {r.memory_id: r for r in svc.engine.list_memories(user_id)}
     for item in (tr.get("retrieval") or {}).get("selected", []):
-        rec = svc.repo.get_by_id(user_id, item["memory_id"])
+        rec = current.get(item["memory_id"])
         item["current"] = ({"value": rec.value, "revision": rec.revision,
                             "changed_since": rec.revision != item.get("revision")}
                            if rec else {"deleted": True})
+    if tr.get("message_id"):
+        job = svc.repo.job_for_message(user_id, tr["message_id"])
+        if job is not None:
+            tr["job"] = _job_view(job)
     return tr
+
+
+def _job_view(job: dict) -> dict:
+    result = job.pop("result_json", None)
+    job["result"] = json.loads(result) if result else None
+    return job
 
 
 @app.get("/users/{user_id}/jobs")
 def jobs(user_id: str, svc: Services = Depends(services)) -> list[dict]:
     """Extraction job status (ids, status and error class only)."""
-    return [j for j in svc.repo.jobs_with_status("pending", "running", "done", "failed", "cancelled")
-            if j["user_id"] == user_id]
+    return [_job_view(j) for j in svc.repo.jobs_with_status(
+        "pending", "running", "done", "failed", "cancelled", user_id=user_id)]
 
 
 @app.post("/admin/retry-failed")

@@ -9,6 +9,7 @@ import logging
 import queue
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -61,10 +62,11 @@ class WriteReport:
     error: Optional[str] = None                          # provider failure: no mutation happened
     skipped_reason: Optional[str] = None
     timings_ms: dict[str, float] = field(default_factory=dict)
+    usage: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {"committed": self.committed, "rejected": self.rejected, "error": self.error,
-                "skipped_reason": self.skipped_reason, "timings_ms": self.timings_ms}
+                "skipped_reason": self.skipped_reason, "timings_ms": self.timings_ms, "usage": self.usage}
 
 
 class MemoryEngine:
@@ -290,13 +292,15 @@ class MemoryEngine:
             return None  # cancelled by a deletion, or already handled
         job = self.repo.get_job(job_id)
         assert job is not None
-        report = self.process_messages(job["user_id"], job["thread_id"], [job["message_id"]], now=now)
+        with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
+            report = self.process_messages(job["user_id"], job["thread_id"], [job["message_id"]], now=now)
+        report.usage = usage
         if report.error:
-            self.repo.set_job_status(job_id, "failed", error=report.error, only_if=("running",))
+            self.repo.set_job_status(job_id, "failed", error=report.error, only_if=("running",), result=report.as_dict())
             self.stats["jobs_failed"] += 1
             log.warning("extraction job %s failed: %s", job_id, report.error)
         else:
-            self.repo.set_job_status(job_id, "done", only_if=("running",))
+            self.repo.set_job_status(job_id, "done", only_if=("running",), result=report.as_dict())
             self.stats["jobs_done"] += 1
         return report
 

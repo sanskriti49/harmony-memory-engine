@@ -246,6 +246,9 @@ class SQLiteMemoryRepository:
             tcols = {r["name"] for r in conn.execute("PRAGMA table_info(threads);")}
             if "guest" not in tcols:
                 conn.execute("ALTER TABLE threads ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
+            jcols = {r["name"] for r in conn.execute("PRAGMA table_info(extraction_jobs);")}
+            if "result_json" not in jcols:
+                conn.execute("ALTER TABLE extraction_jobs ADD COLUMN result_json TEXT")
             wcols = {r["name"] for r in conn.execute("PRAGMA table_info(user_watermarks);")}
             if "history_before" not in wcols:
                 conn.execute("ALTER TABLE user_watermarks ADD COLUMN history_before TEXT")
@@ -264,6 +267,13 @@ class SQLiteMemoryRepository:
         return record.sensitivity == "normal" and check_persistable(
             [record.canonical_key, record.value, str(record.metadata.get("applies_when", ""))]
         ).allowed
+
+    @staticmethod
+    def _require_persistable(key: str, value: str, sensitivity: str, metadata: dict) -> None:
+        if sensitivity != "normal" or not check_persistable(
+            [key, value, str(metadata.get("applies_when", ""))]
+        ).allowed:
+            raise WriteRejectedError("policy_rejected")
 
     @staticmethod
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
@@ -345,6 +355,7 @@ class SQLiteMemoryRepository:
         memory_id: str,
         ts: str,
     ) -> None:
+        self._require_persistable(candidate.canonical_key, candidate.value, candidate.sensitivity, candidate.metadata)
         conn.execute(
             """
             INSERT INTO memories (
@@ -398,24 +409,25 @@ class SQLiteMemoryRepository:
         now: Optional[datetime] = None,
     ) -> list[MemoryRecord]:
         """List memories belonging to user_id, optionally excluding expired records."""
-        current_iso = _to_iso(now or _utc_now())
+        current_iso = _to_iso_us(now or _utc_now())
         with self._connect() as conn:
             if include_expired:
                 rows = conn.execute(
-                    "SELECT * FROM memories WHERE user_id = ? ORDER BY updated_at DESC;",
+                    "SELECT * FROM memories WHERE user_id = ? AND sensitivity = 'normal' ORDER BY updated_at DESC;",
                     (user_id,),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     """
                     SELECT * FROM memories
-                    WHERE user_id = ?
+                    WHERE user_id = ? AND sensitivity = 'normal'
                       AND (expires_at IS NULL OR expires_at > ?)
+                      AND (source_observed_at IS NULL OR source_observed_at <= ?)
                     ORDER BY updated_at DESC;
                     """,
-                    (user_id, current_iso),
+                    (user_id, current_iso, current_iso),
                 ).fetchall()
-        return [r for row in rows if self._persistable_record(r := self._row_to_record(row))]
+        return [self._row_to_record(r) for r in rows]
 
     def get_revision(self, user_id: str, memory_id: str) -> Optional[int]:
         """Return the current revision of a user's memory, or None if not found."""
@@ -517,6 +529,7 @@ class SQLiteMemoryRepository:
                 if source_observed_at is _UNSET or source_observed_at is None
                 else _to_iso_us(source_observed_at)
             )
+            self._require_persistable(existing["canonical_key"], new_value, new_sensitivity, json.loads(new_meta))
 
             cursor = conn.execute(
                 """
@@ -1131,10 +1144,6 @@ class SQLiteMemoryRepository:
         """
         ts = _to_iso(now or _utc_now())
         with self.transaction() as conn:
-            if candidate.sensitivity != "normal" or not check_persistable([
-                candidate.canonical_key, candidate.value, str(candidate.metadata.get("applies_when", "")),
-            ]).allowed:
-                raise WriteRejectedError("policy_rejected")
             self._write_guard_tx(conn, user_id, candidate, thread_id)
             if operation == OperationType.ADD:
                 mid = str(uuid.uuid4())
@@ -1286,23 +1295,19 @@ class SQLiteMemoryRepository:
             return job_id if cur.rowcount == 1 else None
 
     def set_job_status(
-        self, job_id: str, status: str, error: Optional[str] = None, only_if: Optional[tuple[str, ...]] = None
+        self, job_id: str, status: str, error: Optional[str] = None, only_if: Optional[tuple[str, ...]] = None,
+        result: Optional[dict] = None,
     ) -> bool:
         ts = _to_iso(_utc_now())
+        statuses = tuple(only_if or ())
+        conditions = " AND status IN (" + ",".join("?" for _ in statuses) + ")" if statuses else ""
         with self.transaction() as conn:
-            if only_if:
-                q = ",".join("?" * len(only_if))
-                cur = conn.execute(
-                    f"""UPDATE extraction_jobs SET status = ?, error = ?, updated_at = ?,
-                        attempts = attempts + (CASE WHEN ? = 'running' THEN 1 ELSE 0 END)
-                        WHERE job_id = ? AND status IN ({q});""",
-                    (status, error, ts, status, job_id, *only_if),
-                )
-            else:
-                cur = conn.execute(
-                    "UPDATE extraction_jobs SET status = ?, error = ?, updated_at = ? WHERE job_id = ?;",
-                    (status, error, ts, job_id),
-                )
+            cur = conn.execute(
+                f"""UPDATE extraction_jobs SET status = ?, error = ?, updated_at = ?, result_json = ?,
+                      attempts = attempts + ? WHERE job_id = ?{conditions}""",
+                (status, error, ts, json.dumps(result) if result is not None else None,
+                 int(status == "running"), job_id, *statuses),
+            )
             return cur.rowcount == 1
 
     def get_job(self, job_id: str) -> Optional[dict[str, Any]]:
@@ -1310,13 +1315,22 @@ class SQLiteMemoryRepository:
             row = conn.execute("SELECT * FROM extraction_jobs WHERE job_id = ?;", (job_id,)).fetchone()
         return dict(row) if row else None
 
-    def jobs_with_status(self, *statuses: str) -> list[dict[str, Any]]:
+    def jobs_with_status(self, *statuses: str, user_id: str | None = None) -> list[dict[str, Any]]:
         q = ",".join("?" * len(statuses))
+        scoped = " AND user_id = ?" if user_id is not None else ""
+        params = (*statuses, user_id) if user_id is not None else statuses
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM extraction_jobs WHERE status IN ({q}) ORDER BY created_at;", statuses
+                f"SELECT * FROM extraction_jobs WHERE status IN ({q}){scoped} ORDER BY created_at;", params
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def job_for_message(self, user_id: str, message_id: str) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM extraction_jobs WHERE user_id = ? AND message_id = ?", (user_id, message_id),
+            ).fetchone()
+        return dict(row) if row else None
 
     # --- Traces (identifiers, reason codes, scores; never memory values) ---
 

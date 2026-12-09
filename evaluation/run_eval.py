@@ -422,6 +422,8 @@ def main() -> None:
     (out / f"{prefix}.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     (out / f"{prefix}.md").write_text(_summarize(report), encoding="utf-8")
     print(_summarize(report))
+    if args.budget and args.budget.stop_reason:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

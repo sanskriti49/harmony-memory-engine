@@ -21,6 +21,7 @@ import sqlite3
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, TypedDict
@@ -395,6 +396,8 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         "clarify_abandoned": c.scratch.get("clarify_abandoned", False),
         "memory_prompt_chars": c.scratch.get("memory_prompt_chars", 0),
         "response_provider_ms": c.scratch.get("response_provider_ms", 0.0),
+        "usage": c.scratch.get("usage", {}),
+        "message_id": c.message_id,
         "latency_ms": round((time.perf_counter() - c.scratch.get("t0", time.perf_counter())) * 1000, 1),
         "degraded": c.scratch.get("degraded", False),
     }
@@ -566,10 +569,12 @@ class Assistant:
             if getattr(snap, "interrupts", None) and is_injection_source(text):
                 repo.mark_message_no_store(user_id, msg["message_id"], redact=True)
                 return TurnResult(thread_id, "The memory question is still open.", "ok", message_id=msg["message_id"])
-            if getattr(snap, "interrupts", None):
-                out = self.graph.invoke(Command(resume={"message_id": msg["message_id"]}), cfg, context=ctx)
-            else:
-                out = self.graph.invoke({"user_id": user_id, "thread_id": thread_id}, cfg, context=ctx)
+            with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
+                ctx.scratch["usage"] = usage
+                if getattr(snap, "interrupts", None):
+                    out = self.graph.invoke(Command(resume={"message_id": msg["message_id"]}), cfg, context=ctx)
+                else:
+                    out = self.graph.invoke({"user_id": user_id, "thread_id": thread_id}, cfg, context=ctx)
             interrupts = out.get("__interrupt__") if isinstance(out, dict) else None
             if interrupts:
                 pres = self._present(user_id, {**interrupts[0].value, "_now": ctx.observed_at})

@@ -41,7 +41,7 @@ _UNIT = {
 }
 _LANGUAGE = r"python|java|javascript|typescript|rust|golang|kotlin|swift|ruby|scala|c\+\+|c#"
 _CODING_SCOPE = {
-    "dsa": r"\b(?:dsa|algorithms?|data structures?|competitive programming|leetcode)\b",
+    "dsa": r"\b(?:dsa|algorithms?|data structures?|competitive programming|leetcode|coding interviews?)\b",
     "ml": r"\b(?:ml|machine learning|data science|neural networks?)\b",
     "web": r"\b(?:web|frontend|front.end|backend|back.end)\b",
 }
@@ -69,7 +69,7 @@ def _applicability(record: MemoryRecord, query: str, tags: set[str]) -> tuple[bo
         return bool(shared), ",".join(sorted(shared))
     if re.search(r"\b(?:programming language|main language|coding language)\b", what) or (
         re.search(r"(?<!\w)(?:" + _LANGUAGE + r")(?!\w)", what)
-        and re.search(r"\b(?:prefers?|uses?)\b", what)
+        and (record.category == "preference" or re.search(r"\bprefers?\b", value, re.I))
     ):
         explicit = re.findall(r"\b(?:in|using|with)\s+(" + _LANGUAGE + r")(?!\w)", query, re.I)
         if explicit and not any(re.search(r"(?<!\w)" + re.escape(lang) + r"(?!\w)", what, re.I) for lang in explicit):
