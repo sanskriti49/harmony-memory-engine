@@ -99,11 +99,26 @@ After separate approval, run the same pilot by substituting one approved provide
 
 | Provider and model | Expected use for planning | Paid cost ceiling at these caps |
 |---|---:|---:|
-| `gemini` `gemini-3.1-flash-lite` | About 12,000 in / 2,000 out | $0.011 |
-| `gemini` `gemini-3.8-flash` | About 12,000 in / 2,000 out | $0.030 through Dec 31, 2026 |
+| `gemini` `gemini-3.5-flash-lite` | About 12,000 in / 2,000 out | $0.011 ($0.30/1M in, $2.50/1M out incl. thinking) |
+| `gemini` `gemini-3.6-flash` / `gemini-3.8-flash` | About 12,000 in / 2,000 out | $0.030 through Dec 31, 2026 ($0.75/1M in, $3.75/1M out) |
 | `groq` `qwen/qwen3.8-27b` (preview) | About 10,000 in / 2,000 out | $0.032 |
 
-Text inference is documented on the providers' free tiers, subject to account availability and limits. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD for the listed models on Free. Gemini quota is shown per account in AI Studio. No Gemini, Qwen, or final evaluation has been run. [Gemini compatibility](https://aistudio.google.com/docs/openai) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [Gemini limits](https://aistudio.google.com/docs/rate-limits) · [Groq limits](https://console.groq.com/docs/rate-limits) · [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
+Text inference is documented on the providers' free tiers, subject to account availability and limits. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD for the listed models on Free. Gemini quota is shown per account in AI Studio. No Gemini, Qwen, or final evaluation has been run. [Gemini compatibility](https://ai.google.dev/gemini-api/docs/openai) · [Gemini models](https://ai.google.dev/gemini-api/docs/models) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Gemini limits](https://ai.google.dev/gemini-api/docs/rate-limits) · [Groq limits](https://console.groq.com/docs/rate-limits) · [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
+
+### Gemini integration & verified fixes (offline-tested, pre-smoke)
+
+- **Active Free-Tier Model**: Switched recommendation from `gemini-3.1-flash-lite` (whose preview `gemini-3.1-flash-lite-preview` was shut down May 25, 2026) to **`gemini-3.5-flash-lite`** (current GA Flash-Lite, Free Tier available, default `MINIMAL` thinking). Note: legacy `gemini-2.5-flash-lite` ($0.10/$0.40, supports `reasoning_effort="none"`) is restricted to projects with prior 2.5 usage; `gemini-3.5-flash-lite` paid list price ($0.30/1M in, $2.50/1M out incl. thinking) projects ~$0.037–$0.050/user/month uncached at 52 extractions/month (~$0.014 with prompt caching / skipping or ~$0.008 on `gemini-2.5-flash-lite`).
+- **Adapter updates** (`app/llm/base.py`, `app/llm/openai_compat.py`, `app/llm/factory.py`, `app/config.py`):
+  - `strict_json_schema()` inlines `$defs`/`$ref`, strips unsupported/non-strict schema fields (`default`, `title`, `maxLength`, `minLength`), adds `additionalProperties: false`, and sets full `required` lists for Gemini `json_schema` (`strict: true`).
+  - `reasoning_effort` sets `"minimal"` for any `gemini-3*`/`gemini-4*` `flash-lite` model (fixing the previous exact-match check on `gemini-3.1-flash-lite`), `"low"` for other `gemini-3*`/`gemini-4*` models, and `"none"` for `gemini-2.5*` models.
+  - Thinking token accounting parses `usage.completion_tokens_details.reasoning_tokens` and checks `total_tokens - prompt_tokens` so `RequestBudget` and `LLMUsage.snapshot()` capture thinking tokens accurately whether or not `completion_tokens` already includes them.
+  - Error parsing supports Gemini list-wrapped (`[{"error": ...}]`) and dict (`{"error": ...}`) `INVALID_ARGUMENT` schema rejections.
+  - `Settings` accepts `GEMINI_API_KEY` and `GOOGLE_API_KEY` from `.env` in addition to process environment variables.
+  - Bumped `max_tokens` headroom for `adjudicate` (300 → 500) and `forget_resolve` (200 → 400) because Gemini `max_tokens` (`maxOutputTokens`) bounds thinking + output tokens combined.
+- **Proposed bounded two-request smoke test** (`scripts/smoke_gemini.py`):
+  - Requires `--authorize-inference`, `max_retries=0`, `validation_retries=0`, `RequestBudget(max_requests=2, max_input_tokens=4000, max_output_tokens=2000)`.
+  - Request 1 extracts city + distance-unit memories; Request 2 updates the city memory in-place (`revision: 1 -> 2`).
+  - **Remaining limitations**: No live Gemini HTTP call has been executed yet (awaiting approval); custom `temperature` is ignored by Gemini 3.5 Flash-Lite per official docs; free-tier requests may be logged by Google for product improvement and have project-specific AI Studio RPM/RPD caps.
 
 ## Git and submission records
 

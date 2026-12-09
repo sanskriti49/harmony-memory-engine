@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     llm_reconciliation_model: str = ""
     llm_response_model: str = ""
     llm_api_key: SecretStr = SecretStr("")
+    gemini_api_key: SecretStr = SecretStr("")
+    google_api_key: SecretStr = SecretStr("")
     llm_base_url: str = ""
     llm_timeout_s: float = Field(default=30.0, gt=0, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)

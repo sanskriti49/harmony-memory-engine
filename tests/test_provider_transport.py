@@ -4,11 +4,12 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, structured_call
+from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, strict_json_schema, structured_call
 from app.llm.budget import RequestBudget
 from app.llm.factory import build_llm
 from app.llm.openai_compat import OpenAICompatibleProvider
 from app.memory.extraction import ExtractionResult
+from scripts.smoke_gemini import run_gemini_smoke
 
 PROMPT = [{"role": "user", "content": "Return an empty memories list as JSON."}]
 
@@ -112,3 +113,233 @@ def test_json_request_adds_explicit_instruction_and_evaluation_stops_on_bad_requ
         assert budget.attempts == 1
     finally:
         llm.close()
+
+
+def test_gemini_schema_sanitization_and_thinking_effort():
+    schema = strict_json_schema(ExtractionResult)
+    assert "$defs" not in schema
+    item_schema = schema["properties"]["memories"]["items"]
+    assert item_schema["type"] == "object"
+    assert item_schema["additionalProperties"] is False
+    assert set(item_schema["required"]) == set(item_schema["properties"].keys())
+    assert "default" not in item_schema["properties"]["key"]
+
+    observed: list[dict] = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        observed.append(body)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"memories":[]}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 10},
+        })
+
+    for model, expected_effort in [
+        ("gemini-3.5-flash-lite", "minimal"),
+        ("gemini-2.5-flash-lite", "none"),
+    ]:
+        llm = OpenAICompatibleProvider(
+            base_url="https://provider.invalid/v1beta/openai",
+            api_key="test-key",
+            model=model,
+            name="gemini",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            assert structured_call(llm, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200).memories == []
+        finally:
+            llm.close()
+
+    assert observed[0]["reasoning_effort"] == "minimal"
+    assert observed[0]["response_format"]["json_schema"]["strict"] is True
+    assert observed[1]["reasoning_effort"] == "none"
+
+
+def test_gemini_thinking_token_accounting_excludes_or_includes_completion():
+    responses = [
+        {
+            "choices": [{"message": {"content": '{"memories":[]}'}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 15,
+                "total_tokens": 160,
+                "completion_tokens_details": {"reasoning_tokens": 45},
+            },
+        },
+        {
+            "choices": [{"message": {"content": '{"memories":[]}'}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 55,
+                "total_tokens": 155,
+                "completion_tokens_details": {"reasoning_tokens": 40},
+            },
+        },
+    ]
+
+    def handler(_):
+        return httpx.Response(200, json=responses.pop(0))
+
+    budget = RequestBudget(5, 5000, 1000)
+    llm = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        budget=budget,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        structured_call(llm, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200)
+        structured_call(llm, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200)
+        snap = llm.usage.snapshot()
+        assert snap["completion_tokens"]["extraction"] == 60 + 55
+        assert snap["reasoning_tokens"]["extraction"] == 45 + 40
+        assert budget.output_tokens == 115
+    finally:
+        llm.close()
+
+
+def test_gemini_list_error_payload_and_length_truncation():
+    def err_handler(_):
+        return httpx.Response(400, json=[{
+            "error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Invalid JSON schema field"}
+        }])
+
+    llm = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        validation_retries=0,
+        transport=httpx.MockTransport(err_handler),
+    )
+    try:
+        with pytest.raises(LLMInvalidOutputError):
+            structured_call(llm, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200)
+        assert llm.usage.snapshot()["errors"]["provider_rejected_structured_output"] == 1
+    finally:
+        llm.close()
+
+    def trunc_handler(_):
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"memories":['}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 200},
+        })
+
+    llm2 = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        validation_retries=0,
+        transport=httpx.MockTransport(trunc_handler),
+    )
+    try:
+        with pytest.raises(LLMInvalidOutputError):
+            structured_call(llm2, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200)
+    finally:
+        llm2.close()
+
+
+def test_gemini_config_reads_gemini_api_key_and_smoke_pipeline_mocked():
+    cfg = Settings(
+        llm_provider="gemini",
+        llm_model="gemini-3.5-flash-lite",
+        llm_allow_inference=True,
+        gemini_api_key="fake-gemini-key",
+    )
+    built = build_llm(cfg)
+    assert built.name == "gemini"
+    assert built.model == "gemini-3.5-flash-lite"
+    built.close()
+
+    replies = [
+        {
+            "memories": [
+                {
+                    "action": "add",
+                    "target": None,
+                    "key": "residence.city",
+                    "value": "Lives in Bengaluru",
+                    "kind": "fact",
+                    "durability": "persistent",
+                    "valid_until": None,
+                    "applies_when": "local recommendations, weather, travel",
+                    "sensitive": [],
+                    "evidence": "I live in Bengaluru",
+                    "reason": "home city",
+                },
+                {
+                    "action": "add",
+                    "target": None,
+                    "key": "preference.units.distance",
+                    "value": "Prefers kilometres for running distances",
+                    "kind": "preference",
+                    "durability": "persistent",
+                    "valid_until": None,
+                    "applies_when": "running and distance measurements",
+                    "sensitive": [],
+                    "evidence": "prefer kilometres for running distances",
+                    "reason": "distance units",
+                },
+            ]
+        },
+        {
+            "memories": [
+                {
+                    "action": "update",
+                    "target": "E1",
+                    "key": "residence.city",
+                    "value": "Lives in Pune",
+                    "kind": "fact",
+                    "durability": "persistent",
+                    "valid_until": None,
+                    "applies_when": "local recommendations, weather, travel",
+                    "sensitive": [],
+                    "evidence": "I moved to Pune",
+                    "reason": "city updated",
+                }
+            ]
+        },
+    ]
+
+    def handler(req):
+        body = json.loads(req.content)
+        assert body["model"] == "gemini-3.5-flash-lite"
+        assert body["reasoning_effort"] == "minimal"
+        reply = replies.pop(0)
+        if reply["memories"][0]["action"] == "update":
+            import re
+
+            user_prompt = body["messages"][-1]["content"]
+            match = re.search(r"(E\d+)\s+\[residence\.city\]", user_prompt)
+            assert match is not None
+            reply["memories"][0]["target"] = match.group(1)
+        payload = json.dumps(reply)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": payload}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 950,
+                "completion_tokens": 110,
+                "total_tokens": 1090,
+                "completion_tokens_details": {"reasoning_tokens": 30},
+            },
+        })
+
+    llm = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="fake-gemini-key",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        max_retries=0,
+        validation_retries=0,
+        transport=httpx.MockTransport(handler),
+    )
+    res = run_gemini_smoke(model="gemini-3.5-flash-lite", llm=llm)
+    mems = {m["key"]: m for m in res["step2_memories"]}
+    assert mems["residence.city"]["value"] == "Lives in Pune"
+    assert mems["residence.city"]["revision"] == 2
+    assert mems["preference.units.distance"]["value"] == "Prefers kilometres for running distances"
+    assert res["usage"]["calls"]["extraction"] == 2
+    assert res["usage"]["reasoning_tokens"]["extraction"] == 60

@@ -62,19 +62,23 @@ class OpenAICompatibleProvider:
         body[cap_name] = max_tokens
         if response_schema is not None:
             body["response_format"] = {"type": "json_schema", "json_schema": {
-                "name": purpose, "schema": response_schema,
+                "name": purpose, "strict": True, "schema": response_schema,
             }}
         elif json_mode:
             body["response_format"] = {"type": "json_object"}
             if not any("json" in m["content"].lower() for m in messages):
                 body["messages"] = [{"role": "system", "content": "Output a valid JSON object."}, *messages]
-        if self.name == "groq" and "gpt-oss" in body["model"]:
+        model_l = body["model"].lower()
+        if self.name == "groq" and "gpt-oss" in model_l:
             # Reasoning models: keep hidden reasoning short to bound latency/cost.
             body["reasoning_effort"] = "low"
-        if self.name == "groq" and body["model"].startswith("qwen/"):
+        if self.name == "groq" and model_l.startswith("qwen/"):
             body["reasoning_effort"] = "none"
-        if self.name == "gemini" and body["model"].startswith("gemini-3"):
-            body["reasoning_effort"] = "minimal" if body["model"] == "gemini-3.1-flash-lite" else "low"
+        if self.name == "gemini":
+            if model_l.startswith(("gemini-3", "gemini-4")):
+                body["reasoning_effort"] = "minimal" if "flash-lite" in model_l else "low"
+            elif model_l.startswith("gemini-2.5"):
+                body["reasoning_effort"] = "none"
         error = "provider_unavailable"
         for attempt in range(self.max_retries + 1):
             reserved = self.budget.reserve(body["messages"], max_tokens, response_schema) if self.budget else None
@@ -93,12 +97,25 @@ class OpenAICompatibleProvider:
                         usage = data.get("usage") or {}
                         prompt = usage.get("prompt_tokens")
                         completion = usage.get("completion_tokens")
+                        total = usage.get("total_tokens")
+                        details = usage.get("completion_tokens_details")
+                        reasoning = details.get("reasoning_tokens", 0) if isinstance(details, dict) else 0
+                        if not isinstance(reasoning, int) or reasoning < 0:
+                            reasoning = 0
                         if isinstance(prompt, int) and isinstance(completion, int) and min(prompt, completion) >= 0:
+                            if isinstance(total, int) and total > prompt + completion:
+                                billed_completion = total - prompt
+                                if reasoning == 0:
+                                    reasoning = billed_completion - completion
+                            else:
+                                billed_completion = completion
                             if reserved:
-                                self.budget.settle(reserved, prompt, completion)
+                                self.budget.settle(reserved, prompt, billed_completion)
                         else:
-                            prompt = completion = 0  # unknown; budget retains the original reservation
-                        self.usage.record(purpose, prompt, completion, (time.perf_counter() - t0) * 1000)
+                            prompt = billed_completion = 0  # unknown; budget retains the original reservation
+                        self.usage.record(
+                            purpose, prompt, billed_completion, (time.perf_counter() - t0) * 1000, reasoning=reasoning
+                        )
                         choice = data["choices"][0]
                         content = choice["message"].get("content")
                         if not isinstance(content, str) or not content.strip() or choice.get("finish_reason") in (
@@ -108,16 +125,30 @@ class OpenAICompatibleProvider:
                         if self.budget and self.budget.stop_reason:
                             raise LLMUnavailableError(self.budget.stop_reason)
                         return content
+                    except LLMUnavailableError:
+                        raise
                     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
                         self.usage.record_failure(purpose, "invalid_provider_response")
                         raise LLMInvalidOutputError(f"{purpose}: invalid or truncated provider response") from None
                 error = f"http_{resp.status_code}"
                 if resp.status_code in (400, 422) and json_mode:
+                    err_obj = None
                     try:
-                        code = (resp.json().get("error") or {}).get("code")
+                        payload = resp.json()
+                        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+                            err_obj = payload[0].get("error")
+                        elif isinstance(payload, dict):
+                            err_obj = payload.get("error")
                     except (ValueError, AttributeError):
-                        code = None
-                    if code in ("json_validate_failed", "schema_validation_failed"):
+                        err_obj = None
+                    code = err_obj.get("code") if isinstance(err_obj, dict) else None
+                    status = err_obj.get("status") if isinstance(err_obj, dict) else None
+                    msg = str(err_obj.get("message") or "").lower() if isinstance(err_obj, dict) else ""
+                    if code in ("json_validate_failed", "schema_validation_failed") or (
+                        self.name == "gemini"
+                        and status == "INVALID_ARGUMENT"
+                        and ("schema" in msg or "response_format" in msg or "json" in msg)
+                    ):
                         self.usage.record_failure(purpose, "provider_rejected_structured_output")
                         raise LLMInvalidOutputError(f"{purpose}: provider rejected structured output")
                 if self.budget and resp.status_code in (400, 401, 402, 403, 404, 422):

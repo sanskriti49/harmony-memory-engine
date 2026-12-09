@@ -41,17 +41,20 @@ class LLMUsage:
     calls: dict[str, int] = field(default_factory=dict)
     prompt_tokens: dict[str, int] = field(default_factory=dict)
     completion_tokens: dict[str, int] = field(default_factory=dict)
+    reasoning_tokens: dict[str, int] = field(default_factory=dict)
     latency_ms: dict[str, list[float]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
     attempts: dict[str, int] = field(default_factory=dict)
     errors: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def record(self, purpose: str, prompt: int, completion: int, ms: float) -> None:
+    def record(self, purpose: str, prompt: int, completion: int, ms: float, *, reasoning: int = 0) -> None:
         with self._lock:
             self.calls[purpose] = self.calls.get(purpose, 0) + 1
             self.prompt_tokens[purpose] = self.prompt_tokens.get(purpose, 0) + prompt
             self.completion_tokens[purpose] = self.completion_tokens.get(purpose, 0) + completion
+            if reasoning > 0:
+                self.reasoning_tokens[purpose] = self.reasoning_tokens.get(purpose, 0) + reasoning
             samples = self.latency_ms.setdefault(purpose, [])
             samples.append(ms)
             if len(samples) >= 4096:
@@ -59,10 +62,11 @@ class LLMUsage:
         scoped = _turn_usage.get()
         if scoped is not None:
             stage = scoped.setdefault(purpose, {"calls": 0, "input_tokens": 0, "output_tokens": 0,
-                                                "provider_ms": 0.0})
+                                                "reasoning_tokens": 0, "provider_ms": 0.0})
             stage["calls"] += 1
             stage["input_tokens"] += prompt
             stage["output_tokens"] += completion
+            stage["reasoning_tokens"] += reasoning
             stage["provider_ms"] += round(ms, 2)
 
     @contextmanager
@@ -90,6 +94,7 @@ class LLMUsage:
                 "calls": dict(self.calls),
                 "prompt_tokens": dict(self.prompt_tokens),
                 "completion_tokens": dict(self.completion_tokens),
+                "reasoning_tokens": dict(self.reasoning_tokens),
                 "failures": dict(self.failures),
                 "attempts": dict(self.attempts),
                 "errors": dict(self.errors),
@@ -129,6 +134,38 @@ def _extract_json(text: str) -> Any:
         raise
 
 
+def strict_json_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """Produce an OpenAI/Gemini-compatible JSON Schema with inlined $defs and strict objects."""
+    raw = schema.model_json_schema()
+    defs = raw.get("$defs", {})
+
+    def _clean(node: Any) -> Any:
+        if isinstance(node, list):
+            return [_clean(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref_name = str(node["$ref"]).split("/")[-1]
+            resolved = dict(defs.get(ref_name, {}))
+            for k, v in node.items():
+                if k != "$ref":
+                    resolved[k] = v
+            return _clean(resolved)
+
+        out: dict[str, Any] = {}
+        for k, v in node.items():
+            if k in ("$defs", "default", "title", "maxLength", "minLength"):
+                continue
+            out[k] = _clean(v)
+
+        if out.get("type") == "object" and "properties" in out:
+            out["additionalProperties"] = False
+            out["required"] = list(out["properties"].keys())
+        return out
+
+    return _clean(raw)
+
+
 def structured_call(
     llm: LLMProvider,
     messages: list[dict[str, str]],
@@ -146,7 +183,7 @@ def structured_call(
     """
     convo = list(messages)
     validation_retries = min(validation_retries, getattr(llm, "validation_retries", 1))
-    extras = {"response_schema": schema.model_json_schema()} if getattr(llm, "supports_json_schema", False) else {}
+    extras = {"response_schema": strict_json_schema(schema)} if getattr(llm, "supports_json_schema", False) else {}
     for _attempt in range(validation_retries + 1):
         try:
             text = llm.complete(

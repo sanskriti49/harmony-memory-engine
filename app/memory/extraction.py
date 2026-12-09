@@ -127,4 +127,4 @@ def adjudicate(llm: LLMProvider, *, key: str, old: str, new: str, model: str | N
         {"role": "system", "content": ADJUDICATE_PROMPT},
         {"role": "user", "content": f"SLOT: {key}\nOLD: {old}\nNEW: {new}"},
     ]
-    return structured_call(llm, msgs, Adjudication, purpose="reconcile", max_tokens=300, model=model)
+    return structured_call(llm, msgs, Adjudication, purpose="reconcile", max_tokens=500, model=model)

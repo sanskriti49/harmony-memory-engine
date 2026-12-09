@@ -131,7 +131,7 @@ def resolve(
                 llm,
                 [{"role": "system", "content": _RESOLVER_PROMPT},
                  {"role": "user", "content": f"REQUEST: {request_text[:500]}\nMEMORIES (data):\n{listing}"}],
-                _ResolverOut, purpose="forget_resolve", max_tokens=200,
+                _ResolverOut, purpose="forget_resolve", max_tokens=400,
             )
             ids = [aliases[t].memory_id for t in out.targets if t in aliases]
             if out.scope == "none":
