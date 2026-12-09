@@ -247,11 +247,13 @@ def test_gemini_config_reads_gemini_api_key_and_smoke_pipeline_mocked():
         llm_provider="gemini",
         llm_model="gemini-3.5-flash-lite",
         llm_allow_inference=True,
+        llm_api_key="leftover-other-provider-key",
         gemini_api_key="fake-gemini-key",
     )
     built = build_llm(cfg)
     assert built.name == "gemini"
     assert built.model == "gemini-3.5-flash-lite"
+    assert built._client.headers["authorization"] == "Bearer fake-gemini-key"
     built.close()
 
     replies = [

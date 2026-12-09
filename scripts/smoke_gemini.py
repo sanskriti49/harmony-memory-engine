@@ -44,7 +44,7 @@ def run_gemini_smoke(
             llm_provider="gemini",
             llm_model=model,
             llm_allow_inference=authorize_inference,
-            llm_api_key=base_cfg.llm_api_key,
+            llm_api_key=base_cfg.llm_api_key if base_cfg.llm_provider == "gemini" else "",
             gemini_api_key=base_cfg.gemini_api_key,
             google_api_key=base_cfg.google_api_key,
             llm_max_retries=0,

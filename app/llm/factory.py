@@ -26,14 +26,16 @@ def build_llm(cfg: Settings, *, budget: RequestBudget | None = None):
     if not cfg.llm_allow_inference:
         raise ValueError("Inference is disabled. Explicitly enable LLM_ALLOW_INFERENCE for an authorized run.")
     if provider in (*_DEFAULT_BASE, "openai_compatible"):
-        key = cfg.llm_api_key.get_secret_value() or os.environ.get(_KEY_ENV.get(provider, ""), "")
         if provider == "gemini":
             key = (
-                key
-                or cfg.gemini_api_key.get_secret_value()
+                cfg.gemini_api_key.get_secret_value()
+                or os.environ.get("GEMINI_API_KEY", "")
                 or cfg.google_api_key.get_secret_value()
                 or os.environ.get("GOOGLE_API_KEY", "")
+                or cfg.llm_api_key.get_secret_value()
             )
+        else:
+            key = cfg.llm_api_key.get_secret_value() or os.environ.get(_KEY_ENV.get(provider, ""), "")
         if provider in _KEY_ENV and not key:
             raise ValueError(f"Configure the API key for {provider} before starting inference.")
         base = cfg.llm_base_url or _DEFAULT_BASE.get(provider, "")
