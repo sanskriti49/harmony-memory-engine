@@ -42,10 +42,12 @@ class LLMUsage:
     prompt_tokens: dict[str, int] = field(default_factory=dict)
     completion_tokens: dict[str, int] = field(default_factory=dict)
     reasoning_tokens: dict[str, int] = field(default_factory=dict)
+    unknown_usage_calls: dict[str, int] = field(default_factory=dict)
     latency_ms: dict[str, list[float]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
     attempts: dict[str, int] = field(default_factory=dict)
     errors: dict[str, int] = field(default_factory=dict)
+    last_error_detail: str = ""
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record(self, purpose: str, prompt: int, completion: int, ms: float, *, reasoning: int = 0) -> None:
@@ -79,14 +81,20 @@ class LLMUsage:
         finally:
             _turn_usage.reset(token)
 
+    def record_unknown_usage(self, purpose: str) -> None:
+        with self._lock:
+            self.unknown_usage_calls[purpose] = self.unknown_usage_calls.get(purpose, 0) + 1
+
     def record_attempt(self, purpose: str) -> None:
         with self._lock:
             self.attempts[purpose] = self.attempts.get(purpose, 0) + 1
 
-    def record_failure(self, purpose: str, code: str = "provider_error") -> None:
+    def record_failure(self, purpose: str, code: str = "provider_error", detail: str = "") -> None:
         with self._lock:
             self.failures[purpose] = self.failures.get(purpose, 0) + 1
             self.errors[code] = self.errors.get(code, 0) + 1
+            if detail:
+                self.last_error_detail = detail
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -95,9 +103,11 @@ class LLMUsage:
                 "prompt_tokens": dict(self.prompt_tokens),
                 "completion_tokens": dict(self.completion_tokens),
                 "reasoning_tokens": dict(self.reasoning_tokens),
+                "unknown_usage_calls": dict(self.unknown_usage_calls),
                 "failures": dict(self.failures),
                 "attempts": dict(self.attempts),
                 "errors": dict(self.errors),
+                "last_error_detail": self.last_error_detail,
                 "latency_ms": {k: list(v) for k, v in self.latency_ms.items()},
             }
 

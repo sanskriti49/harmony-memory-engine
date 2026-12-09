@@ -2,12 +2,49 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 import httpx
 
 from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage
 from app.llm.budget import RequestBudget
+
+_KEY_SECRET_RX = re.compile(r"(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{8,}|sk-[0-9A-Za-z_-]{8,}|Bearer\s+\S+)")
+
+
+def _extract_error_obj(resp: httpx.Response) -> dict | None:
+    try:
+        payload = resp.json()
+        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+            err = payload[0].get("error")
+            return err if isinstance(err, dict) else None
+        if isinstance(payload, dict):
+            err = payload.get("error")
+            return err if isinstance(err, dict) else None
+    except (ValueError, AttributeError):
+        return None
+    return None
+
+
+def _sanitize_error_detail(resp: httpx.Response, err_obj: dict | None) -> str:
+    parts: list[str] = []
+    if isinstance(err_obj, dict):
+        status = err_obj.get("status")
+        code = err_obj.get("code")
+        msg = err_obj.get("message")
+        if status:
+            parts.append(str(status))
+        elif code is not None:
+            parts.append(str(code))
+        if msg:
+            parts.append(str(msg))
+    elif resp.text:
+        parts.append(resp.text)
+    raw = " - ".join(parts)
+    cleaned = _KEY_SECRET_RX.sub("[REDACTED]", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:160]
 
 
 class OpenAICompatibleProvider:
@@ -80,6 +117,7 @@ class OpenAICompatibleProvider:
             elif model_l.startswith("gemini-2.5"):
                 body["reasoning_effort"] = "none"
         error = "provider_unavailable"
+        error_detail = ""
         for attempt in range(self.max_retries + 1):
             reserved = self.budget.reserve(body["messages"], max_tokens, response_schema) if self.budget else None
             self.usage.record_attempt(purpose)
@@ -88,8 +126,9 @@ class OpenAICompatibleProvider:
                 resp = self._client.post("/chat/completions", json=body)
             except httpx.TimeoutException:
                 error = "timeout"
-            except httpx.RequestError:
+            except httpx.RequestError as exc:
                 error = "connection_error"
+                error_detail = type(exc).__name__
             else:
                 if resp.status_code == 200:
                     try:
@@ -113,6 +152,9 @@ class OpenAICompatibleProvider:
                                 self.budget.settle(reserved, prompt, billed_completion)
                         else:
                             prompt = billed_completion = 0  # unknown; budget retains the original reservation
+                            self.usage.record_unknown_usage(purpose)
+                            if self.budget:
+                                self.budget.mark_unknown_usage()
                         self.usage.record(
                             purpose, prompt, billed_completion, (time.perf_counter() - t0) * 1000, reasoning=reasoning
                         )
@@ -131,16 +173,9 @@ class OpenAICompatibleProvider:
                         self.usage.record_failure(purpose, "invalid_provider_response")
                         raise LLMInvalidOutputError(f"{purpose}: invalid or truncated provider response") from None
                 error = f"http_{resp.status_code}"
+                err_obj = _extract_error_obj(resp)
+                error_detail = _sanitize_error_detail(resp, err_obj)
                 if resp.status_code in (400, 422) and json_mode:
-                    err_obj = None
-                    try:
-                        payload = resp.json()
-                        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
-                            err_obj = payload[0].get("error")
-                        elif isinstance(payload, dict):
-                            err_obj = payload.get("error")
-                    except (ValueError, AttributeError):
-                        err_obj = None
                     code = err_obj.get("code") if isinstance(err_obj, dict) else None
                     status = err_obj.get("status") if isinstance(err_obj, dict) else None
                     msg = str(err_obj.get("message") or "").lower() if isinstance(err_obj, dict) else ""
@@ -149,8 +184,11 @@ class OpenAICompatibleProvider:
                         and status == "INVALID_ARGUMENT"
                         and ("schema" in msg or "response_format" in msg or "json" in msg)
                     ):
-                        self.usage.record_failure(purpose, "provider_rejected_structured_output")
-                        raise LLMInvalidOutputError(f"{purpose}: provider rejected structured output")
+                        self.usage.record_failure(purpose, "provider_rejected_structured_output", detail=error_detail)
+                        raise LLMInvalidOutputError(
+                            f"{purpose}: provider rejected structured output"
+                            + (f" ({error_detail})" if error_detail else "")
+                        )
                 if self.budget and resp.status_code in (400, 401, 402, 403, 404, 422):
                     self.budget.stop(error)
                     break
@@ -170,8 +208,8 @@ class OpenAICompatibleProvider:
                     break
             if attempt < self.max_retries:
                 time.sleep(min(8.0, 1.5 * (2**attempt)))
-        self.usage.record_failure(purpose, error)
-        raise LLMUnavailableError(f"{purpose}: {error}")
+        self.usage.record_failure(purpose, error, detail=error_detail)
+        raise LLMUnavailableError(f"{purpose}: {error}" + (f" ({error_detail})" if error_detail else ""))
 
     def close(self) -> None:
         self._client.close()

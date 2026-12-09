@@ -329,6 +329,7 @@ def test_gemini_config_reads_gemini_api_key_and_smoke_pipeline_mocked():
             },
         })
 
+    smoke_budget = RequestBudget(2, 8000, 2500)
     llm = OpenAICompatibleProvider(
         base_url="https://provider.invalid/v1beta/openai",
         api_key="fake-gemini-key",
@@ -336,6 +337,7 @@ def test_gemini_config_reads_gemini_api_key_and_smoke_pipeline_mocked():
         name="gemini",
         max_retries=0,
         validation_retries=0,
+        budget=smoke_budget,
         transport=httpx.MockTransport(handler),
     )
     res = run_gemini_smoke(model="gemini-3.5-flash-lite", llm=llm)
@@ -345,3 +347,61 @@ def test_gemini_config_reads_gemini_api_key_and_smoke_pipeline_mocked():
     assert mems["preference.units.distance"]["value"] == "Prefers kilometres for running distances"
     assert res["usage"]["calls"]["extraction"] == 2
     assert res["usage"]["reasoning_tokens"]["extraction"] == 60
+    assert smoke_budget.snapshot()["settled_calls"] == 2
+    assert smoke_budget.snapshot()["unsettled_calls"] == 0
+    assert smoke_budget.snapshot()["actual_input_tokens"] == 1900
+    assert smoke_budget.snapshot()["actual_output_tokens"] == 280
+
+
+def test_sanitized_error_detail_and_unknown_vs_reserved_usage():
+    def err_503(_):
+        return httpx.Response(503, json={
+            "error": {"code": 503, "status": "UNAVAILABLE", "message": "Overloaded Bearer secret-tok"}
+        })
+
+    budget = RequestBudget(3, 5000, 1000)
+    llm = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="AIzaFakeKey1234567890",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        max_retries=0,
+        budget=budget,
+        transport=httpx.MockTransport(err_503),
+    )
+    try:
+        with pytest.raises(LLMUnavailableError) as exc:
+            llm.complete(PROMPT, purpose="extraction", max_tokens=200)
+        assert "UNAVAILABLE" in str(exc.value)
+        assert "secret-tok" not in str(exc.value)
+        snap_u = llm.usage.snapshot()
+        snap_b = budget.snapshot()
+        assert "UNAVAILABLE" in snap_u["last_error_detail"]
+        assert snap_b["settled_calls"] == 0
+        assert snap_b["unsettled_calls"] == 1
+        assert snap_b["reserved_input_tokens"] > 0
+        assert snap_b["actual_input_tokens"] == 0
+    finally:
+        llm.close()
+
+    def missing_usage(_):
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"memories":[]}'}, "finish_reason": "stop"}],
+        })
+
+    b2 = RequestBudget(2, 5000, 1000)
+    llm2 = OpenAICompatibleProvider(
+        base_url="https://provider.invalid/v1beta/openai",
+        api_key="AIzaFakeKey1234567890",
+        model="gemini-3.5-flash-lite",
+        name="gemini",
+        budget=b2,
+        transport=httpx.MockTransport(missing_usage),
+    )
+    try:
+        structured_call(llm2, PROMPT, ExtractionResult, purpose="extraction", max_tokens=200)
+        assert llm2.usage.snapshot()["unknown_usage_calls"]["extraction"] == 1
+        assert b2.snapshot()["unknown_usage_calls"] == 1
+        assert b2.snapshot()["unsettled_calls"] == 1
+    finally:
+        llm2.close()
