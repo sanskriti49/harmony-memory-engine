@@ -105,7 +105,7 @@ class OfflineDemoLLM:
                 "value": "Prefers kilometres for distances",
                 "kind": "preference",
                 "durability": "persistent",
-                "applies_when": "running, travel, distances",
+                "applies_when": "",
                 "sensitive": [],
                 "evidence": "kilometres" if "kilometre" in low else ("kilometers" if "kilometer" in low else "km"),
             })
@@ -118,7 +118,7 @@ class OfflineDemoLLM:
                 "value": "Prefers miles for distances",
                 "kind": "preference",
                 "durability": "persistent",
-                "applies_when": "running, travel, distances",
+                "applies_when": "",
                 "sensitive": [],
                 "evidence": "miles",
             })

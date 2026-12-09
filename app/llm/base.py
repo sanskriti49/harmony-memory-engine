@@ -200,6 +200,10 @@ def structured_call(
                 convo, purpose=purpose, json_mode=True, max_tokens=max_tokens, model=model, **extras
             )
             return schema.model_validate(_extract_json(text))
+        except LLMUnavailableError:
+            if _attempt:
+                break  # a failed repair still leaves the first structured output invalid
+            raise
         except LLMInvalidOutputError:
             pass  # provider recorded the failed completion
         except (json.JSONDecodeError, ValidationError, ValueError):

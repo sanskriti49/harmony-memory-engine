@@ -1,0 +1,66 @@
+"""Shared applicability and measurement semantics."""
+
+from __future__ import annotations
+
+import re
+
+from app.memory.text import content_stems
+
+_ALWAYS = frozenset({"always", "all replies", "every reply"})
+_SEPARATORS = re.compile(r"[._]+")
+_UNIT_SLOT = re.compile(r"\b(?:units?|measurements?)\b", re.I)
+_UNIT_ASSERTION = re.compile(r"\b(?:prefers?|measures?|weighs?|thinks? in|uses?)\b", re.I)
+
+# Bounded measurement dimensions, shared by retrieval and mutation validation.
+_UNITS = {
+    "mass": r"grams?|kilograms?|kg|ounces?|pounds?|lbs",
+    "temperature": r"celsius|fahrenheit|kelvin",
+    "length": r"kilomet(?:re|er)s?|km|miles?|yards?|met(?:re|er)s?",
+    "volume": r"lit(?:re|er)s?|millilit(?:re|er)s?|mL|cups?|tablespoons?|teaspoons?|fluid ounces?",
+}
+_DIMENSION_WORDS = {
+    "mass": r"mass|weight|weigh(?:ing|s)?",
+    "temperature": r"temperature|how (?:hot|cold)|weather|forecast for (?:tonight|today|tomorrow|the weekend)",
+    "length": r"distance|how far|how long in distance|length",
+    "volume": r"volume|capacity",
+}
+_MEASUREMENT = {
+    dimension: re.compile(rf"\b(?:{units}|{_DIMENSION_WORDS[dimension]})\b", re.I)
+    for dimension, units in _UNITS.items()
+}
+_EXPLICIT_UNIT = {
+    dimension: re.compile(rf"\b(?:in|using|expressed as|converted to)\s+({units})\b", re.I)
+    for dimension, units in _UNITS.items()
+}
+
+
+def key_phrase(key: str) -> str:
+    return _SEPARATORS.sub(" ", key)
+
+
+def is_global_scope(raw: object) -> bool:
+    return str(raw or "").strip().lower() in _ALWAYS
+
+
+def scope_text(raw: object) -> str:
+    return "" if is_global_scope(raw) else str(raw or "").strip()
+
+
+def scope_embedding_text(key: str, scope: str) -> str:
+    return f"{scope}. {key_phrase(key)}"
+
+
+def measurement_dimensions(key: str, value: str) -> set[str]:
+    phrase = key_phrase(key)
+    if not (_UNIT_SLOT.search(phrase) or _UNIT_ASSERTION.search(value)):
+        return set()
+    return query_dimensions(f"{phrase} {value}")
+
+
+def query_dimensions(query: str) -> set[str]:
+    return {dimension for dimension, pattern in _MEASUREMENT.items() if pattern.search(query)}
+
+
+def explicit_units(query: str) -> dict[str, set[str]]:
+    return {dimension: content_stems(" ".join(matches))
+            for dimension, pattern in _EXPLICIT_UNIT.items() if (matches := pattern.findall(query))}

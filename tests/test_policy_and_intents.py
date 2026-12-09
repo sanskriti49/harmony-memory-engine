@@ -103,9 +103,10 @@ def test_injection_source_screen(text, inj):
     assert is_injection_source(text) is inj
 
 
-def test_domain_tags_are_word_bounded():
-    from app.memory.retrieval import domains
-    assert "coding" in domains("How do I read a file line by line?")
-    assert "food" in domains("What should I cook tonight?")
-    assert "food" not in domains("Writing a novel featuring a pastry chef")
-    assert domains("What's the capital of France?") == set()
+def test_measurement_dimensions_are_word_bounded():
+    from app.memory.scope import query_dimensions
+
+    assert query_dimensions("Measure distance in miles") == {"length"}
+    assert query_dimensions("Convert temperatures using kelvin") == {"temperature"}
+    assert query_dimensions("Add two teaspoons") == {"volume"}
+    assert query_dimensions("Translate kilometerposts into French") == set()

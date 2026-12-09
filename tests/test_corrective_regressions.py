@@ -6,6 +6,7 @@ import pytest
 
 from app.memory.intents import classify
 from tests.conftest import extraction, prop
+from tests.test_generalization_development import minilm
 
 
 @pytest.mark.parametrize("text", ["Forget Elm.", "Forget Noor's graduation.", "Forget Finch & Fig."])
@@ -25,16 +26,18 @@ def _say(svc, message, *proposals, user="reader", thread=None, **kwargs):
     return svc.assistant.run_turn(user, thread, message, **kwargs)
 
 
-def test_measurement_dimensions_and_context_specific_languages(svc):
+def test_measurement_dimensions_and_context_specific_languages(make_services, minilm):
+    svc = make_services(embedder=minilm)
     _say(svc, "I weigh ingredients in grams, use Celsius for weather and think in miles.",
-         prop(key="units.weight", value="Prefers grams", evidence="weigh ingredients in grams"),
+         prop(key="units.weight", value="Prefers grams", evidence="weigh ingredients in grams",
+              applies_when="weighing recipe ingredients"),
          prop(key="units.temperature", value="Prefers Celsius", evidence="use Celsius for weather"),
          prop(key="units.distance", value="Prefers miles", evidence="think in miles"))
     _say(svc, "I use Swift for web development and Julia for machine learning.",
          prop(key="programming_language.web", value="Prefers Swift for web development",
-              evidence="Swift for web development"),
+              evidence="Swift for web development", applies_when="designing routes in web apps"),
          prop(key="programming_language.ml", value="Prefers Julia for machine learning",
-              evidence="Julia for machine learning"))
+              evidence="Julia for machine learning", applies_when="implementing machine learning workflows"))
     for query, expected in [
         ("How far is a loop around the park?", {"Prefers miles"}),
         ("What's the forecast for tonight?", {"Prefers Celsius"}),
@@ -229,17 +232,21 @@ def test_contextual_language_and_unit_and_invalidation_target_guards(svc):
     assert "Consults for Fabrikam" in {m.value for m in svc.engine.list_memories("reader")}
 
 
-def test_contextual_retrieval_paraphrases_positive_and_negative(svc):
+def test_contextual_retrieval_paraphrases_positive_and_negative(make_services, minilm):
+    svc = make_services(embedder=minilm)
     _say(svc, "I live in Porto, measure baking in grams not cups, run a small bookshop called Page Turner, and I'm writing a sci-fi novel.",
-         prop(key="residence.city", kind="fact", value="Lives in Porto", evidence="live in Porto"),
+         prop(key="residence.city", kind="fact", value="Lives in Porto", evidence="live in Porto",
+              applies_when="suggesting local recreation and excursions from the home city"),
          prop(key="baking.measurement", kind="preference",
               value="Measures baking ingredients in grams and dislikes using cups",
-              evidence="measure baking in grams not cups"),
+              evidence="measure baking in grams not cups", applies_when="measuring ingredients for bread by mass"),
          prop(key="profession.business", kind="fact",
               value="Operates an independent bookshop named Page Turner",
-              evidence="run a small bookshop called Page Turner"),
+              evidence="run a small bookshop called Page Turner",
+              applies_when="budgeting and buying equipment for the user's retail store"),
          prop(key="project.writing", kind="project",
-              value="Writing a sci-fi novel", evidence="writing a sci-fi novel"))
+              value="Writing a sci-fi novel", evidence="writing a sci-fi novel",
+              applies_when="revising chapters and editing dialogue in the user's manuscript"))
 
     assert "Lives in Porto" in {r.memory.value for r in svc.engine.retrieve("reader", "Any good day trips from where I live?")}
     assert "Measures baking ingredients in grams and dislikes using cups" in {
@@ -281,7 +288,7 @@ def test_one_time_search_rejected_and_job_search_forgetting_preserves_career_exp
               evidence="looking for staff engineer roles"),
          prop(key="career.portfolio_intro", kind="project",
               value="Portfolio intro highlights building reliable APIs",
-              evidence="portfolio intro says I build reliable APIs"))
+              evidence="portfolio intro says I build reliable APIs", applies_when="job search application material"))
 
     svc.llm.add("forget_resolve", lambda msgs: (
         # Verify sibling portfolio_intro from same conversation was included alongside goal.job_search

@@ -171,7 +171,7 @@ class MemoryEngine:
 
         first_idx = min(m["idx"] for m in usable)
         ctx = [(m["role"], m["content"]) for m in
-               self.repo.recent_messages(user_id, thread_id, limit=4, before_idx=first_idx)
+               self.repo.recent_messages(user_id, thread_id, limit=2, before_idx=first_idx)
                if not m["redacted"] and not m["no_store"] and m["observed_at"] <= observed]
         batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
         existing = [r for r in batch.all_records if (r.expires_at is None or r.expires_at > batch.now)

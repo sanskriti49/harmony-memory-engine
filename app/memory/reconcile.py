@@ -21,8 +21,9 @@ from app.llm.base import LLMError, LLMProvider
 from app.memory.contracts import MemoryCandidate, MemoryRecord, OperationType
 from app.memory.embeddings import Embedder
 from app.memory.extraction import Proposal, adjudicate
-from app.memory.privacy import check_persistable
-from app.memory.text import content_stems, is_grounded, normalize
+from app.memory.privacy import check_persistable, lexicon_categories
+from app.memory.scope import key_phrase, measurement_dimensions, scope_embedding_text, scope_text
+from app.memory.text import content_stems, is_grounded, normalize, tokens
 
 _ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response)(?: only)?\b|\bjust this once\b", re.I)
 _HYPOTHETICAL = re.compile(r"\bif I (?:were|won|could|moved|had|ever)\b|\b(?:pretend|imagine) (?:I|we)\b", re.I)
@@ -31,43 +32,37 @@ _HOME = re.compile(r"\b(?:residence|home.city|home town|hometown|lives in|reside
 _QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
 _ATTRIBUTION = re.compile(r"\b(?:said|quoted?|dialogue|character|fictional|script|pretend)\b", re.I)
 _CORRECTION = re.compile(
-    r"\b(?:no longer|used to|not|never|stop\w*|cancel\w*|quit|dropped|abandon\w*|"
+    r"\b(?:no longer|used to|stopped|cancelled|canceled|quit|dropped|abandoned|"
     r"gave up|ended|done with|off the table|off the cards|fell through|"
-    r"scrap\w*|finished|over|was called off|moved on)\b|n['’]t\b", re.I,
+    r"scrap\w*|finished|over|was called off|moved on)\b", re.I,
 )
-_SEARCH_REQUEST = re.compile(
-    r"\b(?:need|looking for|want|any|find|suggest)\s+(?:a\s+|some\s+|good\s+)?(?:recommendations?|suggestions?|ideas?|places?|options?|spots?|spaces?)\b",
-    re.I,
+# A request to provide a result now is not evidence of an enduring goal.
+_IMMEDIATE_REQUEST = re.compile(
+    r"^(?:(?:please|can you|could you|would you|i need you to)\s+)?"
+    r"(?:find|recommend|suggest|show|give|list|choose|pick|look up|search for|"
+    r"(?:i )?(?:need|want)\s+(?:some\s+)?(?:recommendations|suggestions|ideas))\b", re.I,
 )
-_SEARCH_VALUE = re.compile(r"\b(?:is looking for|wants recommendations|needs recommendations|searching for)\b", re.I)
+_ENDURING_INTENT = re.compile(
+    r"\b(?:always|usually|every|regularly|by default|from now on|long[- ]term|"
+    r"ongoing|over the next|for the next|for several|for months|until)\b", re.I,
+)
+_CLAUSE = re.compile(r"(?<=[.!?;])\s+|(?:,\s*|\s+and\s+)(?=(?:i|we|my|our|need|please)\b)", re.I)
+_ENTITY_CATEGORIES = frozenset({"project", "goal", "event", "relationship"})
 
-_BOILERPLATE_STEMS = frozenset({
-    "accou", "actua", "alway", "build", "chang", "compl", "curre", "done", "enjoy",
-    "event", "fact", "finis", "goal", "last", "learn", "like", "likes", "live",
-    "lives", "longe", "month", "move", "moved", "never", "new", "now", "other",
-    "owner", "prefe", "proje", "reall", "resid", "shipp", "start", "statu",
-    "study", "switc", "today", "updat", "used", "user", "using", "week", "worki",
-    "year",
-})
-_UNIT_DIMS = {
-    "weight": re.compile(r"\b(?:weight|grams?|g|ounces?|pounds?|kg|kilograms?)\b", re.I),
-    "temperature": re.compile(r"\b(?:temp(?:erature)?|celsius|fahrenheit|kelvin)\b", re.I),
-    "distance": re.compile(r"\b(?:distance|kilomet(?:re|er)s?|km|miles?|yards?|met(?:er|re)s?)\b", re.I),
-    "volume": re.compile(r"\b(?:volume|cups?|lit(?:re|er)s?|millilit(?:re|er)s?|tablespoons?)\b", re.I),
-}
-_CODE_SCOPES = {
-    "dsa": re.compile(r"\b(?:dsa|algorithms?|data structures?|competitive programming|leetcode|coding interviews?)\b", re.I),
-    "ml": re.compile(r"\b(?:ml|machine learning|data science|neural networks?)\b", re.I),
-    "web": re.compile(r"\b(?:web|frontend|front.end|backend|back.end)\b", re.I),
-}
+# Generic slot and lifecycle words carry no evidence of entity identity.
+_SLOT_WORDS = content_stems(
+    "account owner fact event goal project status preference relationship "
+    "active cancelled building changed completed done finished started working "
+    "live lives residence moved using switched updated today week month year"
+)
 
 
 def _entity_stems(text: str) -> set[str]:
-    return content_stems(text) - _BOILERPLATE_STEMS
+    return content_stems(text) - _SLOT_WORDS
 
 
 def _key_stems(key: str) -> set[str]:
-    return _entity_stems(re.sub(r"[._]", " ", key or ""))
+    return _entity_stems(key_phrase(key))
 
 
 def _verify_mutation_target(
@@ -76,6 +71,7 @@ def _verify_mutation_target(
     evidence_clause: str,
     alias_map: dict[str, MemoryRecord],
     all_records: list[MemoryRecord],
+    now: datetime,
 ) -> Optional[str]:
     """Verify a proposed update/invalidation actually matches the target entity/slot."""
     # 1. Explicit key points to another existing record rather than target.
@@ -92,55 +88,45 @@ def _verify_mutation_target(
             if len(p_kstems & o_kstems) > len(p_kstems & t_kstems):
                 return "inconsistent_target"
 
-    # 2. Cross-dimension unit or coding-scope guard on updates.
+    old_scope = scope_text(target.metadata.get("applies_when"))
+    new_scope = scope_text(p.applies_when)
     if p.action == "update":
-        t_text = f"{target.canonical_key} {target.value}"
-        p_text = f"{p.value} {evidence_clause}"
-        t_dims = {d for d, rx in _UNIT_DIMS.items() if rx.search(t_text)}
-        p_dims = {d for d, rx in _UNIT_DIMS.items() if rx.search(p.value)}
-        if t_dims and p_dims and not (t_dims & p_dims):
+        old_dims = measurement_dimensions(target.canonical_key, target.value)
+        new_dims = measurement_dimensions("", p.value)
+        if old_dims and new_dims and not old_dims & new_dims:
             return "inconsistent_target"
+        if old_scope and new_scope and old_scope != new_scope:
+            old_words = _entity_stems(old_scope)
+            new_words = _entity_stems(new_scope)
+            if old_words and new_words and not old_words & new_words:
+                return "inconsistent_target"
 
-        t_scopes = {s for s, rx in _CODE_SCOPES.items() if rx.search(t_text)}
-        p_scopes = {s for s, rx in _CODE_SCOPES.items() if rx.search(f"{p.key} {p_text}")}
-        if t_scopes and p_scopes and not (t_scopes & p_scopes):
-            return "inconsistent_target"
-
-    # 3. Sibling entity competition & ambiguity across aliased memories.
-    target_text = f"{target.canonical_key.replace('.', ' ').replace('_', ' ')} {target.value}"
-    target_stems = _entity_stems(target_text)
-    prop_text = f"{p.key.replace('.', ' ').replace('_', ' ')} {p.value if p.action == 'update' else ''} {evidence_clause}"
-    prop_stems = _entity_stems(prop_text)
-    ev_stems = _entity_stems(evidence_clause)
-    target_hits = len(prop_stems & target_stems)
-    ev_target_hits = len(ev_stems & target_stems)
-
-    for other in alias_map.values():
-        if other.memory_id == target.memory_id:
+    # User wording gets the deciding vote. The model can repeat its mistaken
+    # alias in the key or value, so those fields cannot manufacture evidence.
+    target_stems = _key_stems(target.canonical_key) | _entity_stems(f"{target.value} {old_scope}")
+    # Match one independently grounded operation at a time in compound turns.
+    ev_stems = _entity_stems(p.evidence)
+    ev_hits = ev_stems & target_stems
+    for other in all_records:
+        if other.memory_id == target.memory_id or (other.expires_at and other.expires_at <= now):
             continue
-        other_text = f"{other.canonical_key.replace('.', ' ').replace('_', ' ')} {other.value}"
-        other_stems = _entity_stems(other_text)
-        other_hits = len(prop_stems & other_stems)
-        ev_other_hits = len(ev_stems & other_stems)
+        other_stems = _key_stems(other.canonical_key) | _entity_stems(
+            f"{other.value} {scope_text(other.metadata.get('applies_when'))}"
+        )
+        other_hits = ev_stems & other_stems
         same_family = (
             other.category == target.category
             or other.canonical_key.split(".")[0] == target.canonical_key.split(".")[0]
         )
-        if other_hits > target_hits and (same_family or target_hits == 0):
+        if other_hits - ev_hits and not ev_hits - other_hits and (same_family or not ev_hits):
             return "inconsistent_target"
-        if (
-            same_family
-            and ev_target_hits > 0
-            and ev_other_hits == ev_target_hits
-            and (target.category in ("project", "goal", "relationship", "event") or p.key != target.canonical_key)
+        if same_family and not (ev_hits - other_hits) and ev_hits and (
+            target.category in _ENTITY_CATEGORIES or old_scope or p.key != target.canonical_key
         ):
-            distinguishing = target_stems - other_stems
-            if distinguishing and not (distinguishing & prop_stems):
-                return "ambiguous_target"
+            return "ambiguous_target"
 
-    if target.category in ("project", "goal", "relationship", "event") and ev_stems and target_hits == 0:
+    if target.category in _ENTITY_CATEGORIES and not (ev_hits or _entity_stems(evidence_clause) & target_stems):
         return "inconsistent_target"
-
     return None
 
 
@@ -205,6 +191,10 @@ def plan_operations(
     plan = Plan()
     by_key = {r.canonical_key: r for r in all_records}
     claimed_targets: set[str] = set()
+    known_statements = {
+        (normalize(r.value), r.expires_at, normalize(str(r.metadata.get("applies_when", ""))))
+        for r in all_records if r.expires_at is None or r.expires_at > now
+    }
 
     for p in proposals:
         if p.action in ("noop", "ambiguous"):
@@ -214,7 +204,7 @@ def plan_operations(
             plan.reject(p, "ungrounded_evidence")
             continue
         evidence_clause = next(
-            (clause for text in user_texts for clause in re.split(r"(?<=[.!?;])\s+", text)
+            (clause for text in user_texts for clause in _CLAUSE.split(text)
              if is_grounded(p.evidence, [clause])),
             p.evidence,
         )
@@ -232,7 +222,7 @@ def plan_operations(
             if target is None:
                 plan.reject(p, "unknown_target")
                 continue
-            target_err = _verify_mutation_target(p, target, evidence_clause, alias_map, all_records)
+            target_err = _verify_mutation_target(p, target, evidence_clause, alias_map, all_records, now)
             if target_err is not None:
                 plan.reject(p, target_err)
                 continue
@@ -267,10 +257,7 @@ def plan_operations(
         if _ONE_REPLY.search(evidence_clause):
             plan.reject(p, "one_time")
             continue
-        if _SEARCH_VALUE.search(p.value) or (
-            _SEARCH_REQUEST.search(p.evidence) and p.kind not in ("preference", "communication_preference")
-            and not re.search(r"\b(?:job|career|role|position|intern\w*|housing|apartment)\b", p.evidence, re.I)
-        ):
+        if _IMMEDIATE_REQUEST.search(evidence_clause.strip()) and not _ENDURING_INTENT.search(evidence_clause):
             plan.reject(p, "one_time_search")
             continue
         if _VISIT.search(evidence_clause) and _HOME.search(f"{p.key} {p.value}"):
@@ -281,7 +268,13 @@ def plan_operations(
             plan.reject(p, decision.reason)
             continue
 
+        source_categories = lexicon_categories(p.evidence) or lexicon_categories(evidence_clause)
+        if source_categories:
+            plan.reject(p, "privacy:source:" + source_categories[0])
+            continue
+
         key, value = p.key, p.value.strip()
+        signature = (normalize(value), expires_at, normalize(p.applies_when))
         op = OperationType.UPDATE if target is not None else OperationType.ADD
         if op == OperationType.ADD:
             # Similar wording can describe opposite states. Only identical normalized
@@ -290,9 +283,7 @@ def plan_operations(
             if clash and clash.memory_id == "pending":
                 plan.reject(p, "duplicate_slot_in_turn")
                 continue
-            if any(normalize(r.value) == normalize(value) and r.expires_at == expires_at
-                   and normalize(str(r.metadata.get("applies_when", ""))) == normalize(p.applies_when)
-                   for r in by_key.values() if r.expires_at is None or r.expires_at > now):
+            if signature in known_statements:
                 plan.reject(p, "semantic_duplicate")
                 continue
             if clash is not None and clash.expires_at is not None and clash.expires_at <= now:
@@ -317,6 +308,25 @@ def plan_operations(
                     if not d2.allowed:
                         plan.reject(p, d2.reason)
                         continue
+                    scope = scope_text(clash.metadata.get("applies_when"))
+                    if scope and not p.applies_when:
+                        p = p.model_copy(update={"applies_when": scope})
+                    target_error = _verify_mutation_target(
+                        p.model_copy(update={"action": "update"}), clash, evidence_clause, alias_map, all_records, now
+                    )
+                    if target_error:
+                        plan.reject(p, target_error)
+                        continue
+                    if (p.kind in _ENTITY_CATEGORIES or clash.category in _ENTITY_CATEGORIES
+                        or key.split(".")[0] in _ENTITY_CATEGORIES):
+                        old_identity = _entity_stems(clash.value) - _key_stems(key)
+                        new_identity = _entity_stems(value) - _key_stems(key)
+                        if old_identity - new_identity and not old_identity <= _entity_stems(evidence_clause):
+                            plan.reject(p, "ambiguous_target")
+                            continue
+                    if set(tokens(merged)) - set(tokens(value)) - set(tokens(clash.value)):
+                        plan.reject(p, "ungrounded_merge")
+                        continue
                     if clash.memory_id in claimed_targets:
                         plan.reject(p, "duplicate_target")
                         continue
@@ -336,10 +346,10 @@ def plan_operations(
                         continue
 
         applies = p.applies_when.strip()
-        has_scope = bool(applies and applies.lower() != "always")
-        vectors = embedder.embed([value, applies] if has_scope else [value])
+        scope = scope_text(applies)
+        vectors = embedder.embed([value, scope_embedding_text(key, scope)] if scope else [value])
         vec = vectors[0]
-        aux_vec = vectors[1].tolist() if has_scope else None
+        aux_vec = vectors[1].tolist() if scope else None
         if target is not None and target.memory_id in claimed_targets:
             plan.reject(p, "duplicate_target")
             continue
@@ -362,6 +372,7 @@ def plan_operations(
                 "embedding_model": embedder.name,
             },
         )
+        known_statements.add((normalize(value), expires_at, normalize(applies)))
         if target is not None:
             claimed_targets.add(target.memory_id)
             plan.ops.append(PlannedOp(op, cand, target.memory_id, target.revision, p.action))

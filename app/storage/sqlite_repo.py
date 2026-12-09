@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import struct
 import threading
@@ -22,6 +23,9 @@ from app.memory.contracts import (
     OperationType,
 )
 from app.memory.privacy import check_persistable
+
+
+_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.I)
 
 
 class RepositoryError(Exception):
@@ -286,18 +290,43 @@ class SQLiteMemoryRepository:
                          _encode_vector(_decode_vector(row["aux_embedding_json"])), row["memory_id"]),
                     )
                 conn.execute("PRAGMA user_version = 1")
+            if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
+                for row in conn.execute("SELECT * FROM memories"):
+                    if not self._persistable_record(self._row_to_record(row)):
+                        conn.execute("DELETE FROM memories WHERE memory_id = ?", (row["memory_id"],))
+                conn.execute("PRAGMA user_version = 2")
 
     @staticmethod
-    def _persistable_record(record: MemoryRecord) -> bool:
-        return record.sensitivity == "normal" and check_persistable(
-            [record.canonical_key, record.value, str(record.metadata.get("applies_when", ""))]
-        ).allowed
+    def _persistable(key: str, value: str, category: str, sensitivity: str, metadata: dict) -> bool:
+        # Check keys as well as values. Direct repository callers can supply nested metadata.
+        fields = [key, value, category]
+        provenance = metadata.get("provenance")
+        # Generated v4 source references are not disclosure text. Other provenance
+        # values are screened with the remaining metadata.
+        if isinstance(provenance, list):
+            metadata = dict(metadata, provenance=[
+                mid for mid in provenance if not (isinstance(mid, str) and _OPAQUE_UUID.fullmatch(mid))
+            ])
+        pending = [metadata]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                pending.extend(item)
+            elif isinstance(item, str):
+                fields.append(item)
+        return sensitivity == "normal" and check_persistable(fields).allowed
 
-    @staticmethod
-    def _require_persistable(key: str, value: str, sensitivity: str, metadata: dict) -> None:
-        if sensitivity != "normal" or not check_persistable(
-            [key, value, str(metadata.get("applies_when", ""))]
-        ).allowed:
+    @classmethod
+    def _persistable_record(cls, record: MemoryRecord) -> bool:
+        return cls._persistable(record.canonical_key, record.value, record.category,
+                                record.sensitivity, record.metadata)
+
+    @classmethod
+    def _require_persistable(cls, key: str, value: str, category: str, sensitivity: str, metadata: dict) -> None:
+        if not cls._persistable(key, value, category, sensitivity, metadata):
             raise WriteRejectedError("policy_rejected")
 
     @staticmethod
@@ -350,7 +379,7 @@ class SQLiteMemoryRepository:
                 self._insert_memory(conn, user_id, candidate, mid, ts)
         except sqlite3.IntegrityError as exc:
             raise DuplicateKeyError(
-                f"Memory with canonical_key='{candidate.canonical_key}' already exists for user '{user_id}'."
+                "The memory slot already exists."
             ) from exc
 
         record = self.get_by_id(user_id, mid)
@@ -376,7 +405,9 @@ class SQLiteMemoryRepository:
         memory_id: str,
         ts: str,
     ) -> None:
-        self._require_persistable(candidate.canonical_key, candidate.value, candidate.sensitivity, candidate.metadata)
+        metadata = self._candidate_metadata(candidate)
+        self._require_persistable(candidate.canonical_key, candidate.value, candidate.category,
+                                  candidate.sensitivity, metadata)
         conn.execute(
             """
             INSERT INTO memories (
@@ -399,7 +430,7 @@ class SQLiteMemoryRepository:
                 ts,
                 _to_iso(candidate.expires_at) if candidate.expires_at else None,
                 _encode_vector(candidate.embedding),
-                json.dumps(self._candidate_metadata(candidate)),
+                json.dumps(metadata),
                 _to_iso_us(candidate.source_observed_at) if candidate.source_observed_at else None,
                 _encode_vector(candidate.aux_embedding),
             ),
@@ -550,7 +581,14 @@ class SQLiteMemoryRepository:
                 if source_observed_at is _UNSET or source_observed_at is None
                 else _to_iso_us(source_observed_at)
             )
-            self._require_persistable(existing["canonical_key"], new_value, new_sensitivity, json.loads(new_meta))
+            self._require_persistable(existing["canonical_key"], new_value, new_category,
+                                      new_sensitivity, json.loads(new_meta))
+            if value is not _UNSET and new_value != existing["value"] and embedding is _UNSET:
+                new_emb = None
+            if metadata is not _UNSET and aux_embedding is _UNSET:
+                old_scope = json.loads(existing["metadata_json"] or "{}").get("applies_when")
+                if old_scope != metadata.get("applies_when"):
+                    new_aux = None
 
             cursor = conn.execute(
                 """
@@ -673,7 +711,8 @@ class SQLiteMemoryRepository:
                     sensitivity=op.candidate.sensitivity,
                     expires_at=op.candidate.expires_at,
                     embedding=op.candidate.embedding,
-                    metadata=op.candidate.metadata,
+                    aux_embedding=op.candidate.aux_embedding,
+                    metadata=self._candidate_metadata(op.candidate),
                 )
                 return OperationResult(
                     success=True,
