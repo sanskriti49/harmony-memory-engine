@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
-_TOK = re.compile(r"[a-z0-9]+")
+_TOK = re.compile(r"[^\W_]+", re.UNICODE)
 STOP = frozenset(
     "a an the and or but if of to in on at for from by with about as is am are was were be been being "
     "i me my mine you your yours we our it its this that these those he she they them his her their "
@@ -16,7 +17,7 @@ STOP = frozenset(
 
 
 def tokens(text: str) -> list[str]:
-    return _TOK.findall((text or "").lower())
+    return _TOK.findall(unicodedata.normalize("NFKC", text or "").casefold())
 
 
 def content_stems(text: str) -> set[str]:
@@ -40,12 +41,7 @@ def is_grounded(evidence: str, sources: list[str]) -> bool:
     ev = normalize(evidence)
     if len(ev) < 3:
         return False
-    joined = " \n ".join(normalize(s) for s in sources)
-    if ev in joined:
-        return True
-    ev_toks = tokens(evidence)
-    src = set(tokens(" ".join(sources)))
-    return len(ev_toks) >= 3 and sum(t in src for t in ev_toks) / len(ev_toks) >= 0.85
+    return any(f" {ev} " in f" {normalize(source)} " for source in sources)
 
 
 _ACKS = frozenset("""ok okay k kk yes yeah yep yup no nope nah sure thanks thank you thx ty cheers great good nice

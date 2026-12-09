@@ -1,3 +1,6 @@
+from typing import Literal
+
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,7 +9,7 @@ class Settings(BaseSettings):
 
     app_name: str = "harmony-memory"
     app_env: str = "development"
-    debug: bool = True
+    debug: bool = False
     host: str = "127.0.0.1"
     port: int = 8000
 
@@ -14,21 +17,23 @@ class Settings(BaseSettings):
     checkpoint_db_path: str = "./data/graph_checkpoints.db"
     embedding_model: str = "all-MiniLM-L6-v2"
 
-    # LLM provider: "groq" | "openai" | "openai_compatible" | "mock"
-    llm_provider: str = "mock"
+    llm_provider: Literal["groq", "gemini", "openai", "openai_compatible", "ollama", "mock"] = "mock"
     llm_model: str = ""
-    # Optional cheaper model for extraction/reconciliation; defaults to llm_model.
+    llm_allow_inference: bool = False
     llm_extraction_model: str = ""
-    llm_api_key: str = ""
+    llm_reconciliation_model: str = ""
+    llm_response_model: str = ""
+    llm_api_key: SecretStr = SecretStr("")
     llm_base_url: str = ""
-    llm_timeout_s: float = 30.0
-    llm_max_retries: int = 2
+    llm_timeout_s: float = Field(default=30.0, gt=0, le=120)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_validation_retries: int = Field(default=1, ge=0, le=1)
     # Longest provider Retry-After we will sleep for before giving up on a call.
-    llm_max_retry_wait_s: float = 30.0
+    llm_max_retry_wait_s: float = Field(default=5.0, ge=0, le=60)
 
     # "background": ordinary extraction runs after the reply on a worker thread.
     # "sync": extraction completes before the turn returns (deterministic eval).
-    extraction_mode: str = "background"
+    extraction_mode: Literal["background", "sync"] = "background"
 
     model_config = SettingsConfigDict(
         env_file=".env",

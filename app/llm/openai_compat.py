@@ -6,7 +6,8 @@ import time
 
 import httpx
 
-from app.llm.base import LLMUnavailableError, LLMUsage
+from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage
+from app.llm.budget import RequestBudget
 
 
 class OpenAICompatibleProvider:
@@ -20,6 +21,9 @@ class OpenAICompatibleProvider:
         max_retries: int = 2,
         name: str = "openai_compatible",
         max_retry_wait_s: float = 30.0,
+        validation_retries: int = 1,
+        budget: RequestBudget | None = None,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         if not model:
             raise ValueError("LLM model must be configured (LLM_MODEL).")
@@ -27,11 +31,15 @@ class OpenAICompatibleProvider:
         self.model = model
         self.max_retries = max_retries
         self.max_retry_wait_s = max_retry_wait_s
+        self.validation_retries = validation_retries
+        self.budget = budget
+        self.supports_json_schema = name == "gemini"
         self.usage = LLMUsage()
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-            timeout=httpx.Timeout(timeout_s, connect=10.0),
+            timeout=httpx.Timeout(timeout_s, connect=min(10.0, timeout_s)),
+            transport=transport,
         )
 
     def complete(
@@ -43,50 +51,83 @@ class OpenAICompatibleProvider:
         max_tokens: int = 800,
         temperature: float = 0.0,
         model: str | None = None,
+        response_schema: dict | None = None,
     ) -> str:
         body: dict = {
             "model": model or self.model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": max_tokens,
         }
-        if json_mode:
+        cap_name = "max_completion_tokens" if self.name in ("groq", "openai") else "max_tokens"
+        body[cap_name] = max_tokens
+        if response_schema is not None:
+            body["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": purpose, "schema": response_schema,
+            }}
+        elif json_mode:
             body["response_format"] = {"type": "json_object"}
-        if "gpt-oss" in body["model"]:
+        if self.name == "groq" and "gpt-oss" in body["model"]:
             # Reasoning models: keep hidden reasoning short to bound latency/cost.
             body["reasoning_effort"] = "low"
-        last: Exception | None = None
+        if self.name == "groq" and body["model"].startswith("qwen/"):
+            body["reasoning_effort"] = "none"
+        if self.name == "gemini" and body["model"].startswith("gemini-3"):
+            body["reasoning_effort"] = "minimal"
+        error = "provider_unavailable"
         for attempt in range(self.max_retries + 1):
+            reserved = self.budget.reserve(messages, max_tokens) if self.budget else None
+            self.usage.record_attempt(purpose)
             t0 = time.perf_counter()
             try:
                 resp = self._client.post("/chat/completions", json=body)
-            except httpx.HTTPError as exc:  # timeouts, connection errors
-                last = exc
+            except httpx.TimeoutException:
+                error = "timeout"
+            except httpx.RequestError:
+                error = "connection_error"
             else:
                 if resp.status_code == 200:
-                    data = resp.json()
-                    usage = data.get("usage") or {}
-                    self.usage.record(
-                        purpose,
-                        int(usage.get("prompt_tokens", 0)),
-                        int(usage.get("completion_tokens", 0)),
-                        (time.perf_counter() - t0) * 1000.0,
-                    )
-                    content = data["choices"][0]["message"].get("content") or ""
-                    return content
-                last = LLMUnavailableError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-                if resp.status_code in (400, 401, 403, 404):
-                    break  # not retryable
-                if resp.status_code == 429 and attempt < self.max_retries:
+                    try:
+                        data = resp.json()
+                        usage = data.get("usage") or {}
+                        prompt = usage.get("prompt_tokens")
+                        completion = usage.get("completion_tokens")
+                        if isinstance(prompt, int) and isinstance(completion, int) and min(prompt, completion) >= 0:
+                            if reserved:
+                                self.budget.settle(reserved, prompt, completion)
+                        else:
+                            prompt = completion = 0  # unknown; budget retains the original reservation
+                        self.usage.record(purpose, prompt, completion, (time.perf_counter() - t0) * 1000)
+                        choice = data["choices"][0]
+                        content = choice["message"].get("content")
+                        if not isinstance(content, str) or not content.strip() or choice.get("finish_reason") in (
+                            "length", "content_filter", "tool_calls",
+                        ):
+                            raise ValueError("missing or truncated completion")
+                        if self.budget and self.budget.stop_reason:
+                            raise LLMUnavailableError(self.budget.stop_reason)
+                        return content
+                    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+                        self.usage.record_failure(purpose, "invalid_provider_response")
+                        raise LLMInvalidOutputError(f"{purpose}: invalid or truncated provider response") from None
+                error = f"http_{resp.status_code}"
+                if resp.status_code == 429 and self.budget:
+                    self.budget.stop("provider_quota_or_rate_limit")
+                    break
+                if resp.status_code == 429:
                     try:
                         wait = float(resp.headers.get("retry-after", "2"))
                     except ValueError:
                         wait = 2.0
-                    if wait > self.max_retry_wait_s:
-                        break  # do not block a request for longer than the budget
-                    time.sleep(wait + 0.25)
+                    if not 0 <= wait <= self.max_retry_wait_s or attempt >= self.max_retries:
+                        break
+                    time.sleep(wait)
                     continue
+                if resp.status_code < 500 and resp.status_code not in (408,):
+                    break
             if attempt < self.max_retries:
                 time.sleep(min(8.0, 1.5 * (2**attempt)))
-        self.usage.record_failure(purpose)
-        raise LLMUnavailableError(f"{purpose}: provider call failed: {last}")
+        self.usage.record_failure(purpose, error)
+        raise LLMUnavailableError(f"{purpose}: {error}")
+
+    def close(self) -> None:
+        self._client.close()

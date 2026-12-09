@@ -14,7 +14,7 @@ from typing import Literal, Optional
 Intent = Literal["inspect", "forget", "forget_all", "decline_store", "thread_no_store", "remember", "chat"]
 
 _LEAD = r"(?:^|[.!?;,]\s*|\b(?:and|also|ok(?:ay)?|so|hey|hi|please|now|just)\s+)"
-_ASK = r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+|i\s+(?:want|need|would like|'d like)\s+you\s+to\s+)?"
+_ASK = r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|please\s+|(?:i\s+(?:want|need|would like)|i['’]d like)\s+you\s+to\s+)?"
 _FORGET_VERB = r"(?:forget|delete|erase|remove|wipe|clear)"
 
 INSPECT = re.compile(
@@ -26,8 +26,8 @@ INSPECT = re.compile(
 )
 FORGET_ALL = re.compile(
     _LEAD + _ASK + _FORGET_VERB + r"\s+(?:everything|all)\s*(?:(?:you\s+know|you\s+remember|you've\s+saved)?\s*about\s+me|of\s+(?:it|my\s+data))?\s*(?:[.!?]|$)"
-    r"|" + _FORGET_VERB + r"\s+all\s+(?:of\s+)?(?:my|your)\s+memor(?:y|ies)"
-    r"|(?:wipe|clear|reset)\s+(?:your|my)\s+memory",
+    r"|" + _LEAD + _ASK + _FORGET_VERB + r"\s+all\s+(?:of\s+)?(?:my|your)\s+memor(?:y|ies)"
+    r"|" + _LEAD + _ASK + r"(?:wipe|clear|reset)\s+(?:your|my)\s+memory",
     re.I,
 )
 THREAD_NO_STORE = re.compile(
@@ -44,8 +44,11 @@ FORGET = re.compile(
     _LEAD + _ASK + _FORGET_VERB + r"\s+(?P<target>(?:that|this|it|what|everything|all|about|my|the|i|me|where|how|which|those|these)\b.*)",
     re.I,
 )
+FORGET_NAMED = re.compile(
+    _LEAD + _ASK + r"forget\s+(?!to\b|about (?:it|that)\b)(?P<target>[^.!?;\n]+)", re.I,
+)
 REMEMBER = re.compile(
-    r"\b(?:please\s+)?(?:remember|note|keep\s+in\s+mind|make\s+a\s+note|don'?t\s+forget)\b(?:\s+(?:this|that|for\s+future))?",
+    _LEAD + _ASK + r"(?:remember|note|keep\s+in\s+mind|make\s+a\s+note)\b",
     re.I,
 )
 NEGATED_REMEMBER = re.compile(r"(?:don'?t|do\s+not|never)\s+remember", re.I)
@@ -74,7 +77,7 @@ def classify(text: str) -> TurnIntent:
     if no_store:
         m = THREAD_NO_STORE.search(t)
         return TurnIntent("thread_no_store", has_other_content=len(_strip_command(t, m)) > 15)  # type: ignore[arg-type]
-    m = FORGET.search(t)
+    m = FORGET.search(t) or FORGET_NAMED.search(t)
     if m:
         target = m.group("target").strip()
         # stop at a sentence boundary so trailing chat isn't part of the target
@@ -113,10 +116,16 @@ def parse_target(target: str) -> tuple[str, bool, bool]:
 def parse_choice(reply: str, n_options: int) -> Optional[list[int]]:
     """Map a clarification reply to option indexes; [] = cancel; None = not understood."""
     r = reply.strip().lower()
-    if re.search(r"\b(?:none|neither|cancel|never\s*mind|nevermind|nothing|keep (?:them|it|both)|no)\b", r):
+    r = r.strip(" .!?")
+    if re.fullmatch(r"(?:none|neither|cancel|never\s*mind|nevermind|nothing|keep (?:them|it|both)|no)(?:,? thanks)?", r):
         return []
-    if re.search(r"\b(?:both|all(?:\s+of\s+them)?|every\s*one|everything)\b", r):
+    if re.fullmatch(r"(?:(?:forget|delete)\s+)?(?:both|all(?:\s+of\s+them)?|every\s*one|everything)(?:,? please)?", r):
         return list(range(n_options))
+    if not re.fullmatch(r"(?:(?:forget|delete)\s+)?(?:the |option )?"
+                        r"(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last|\d)"
+                        r"(?:\s*(?:,|and)\s*(?:\d|first|second|third|fourth|fifth|last))*"
+                        r"(?: (?:one|option))?(?:,? please)?", r):
+        return None
     ords = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3,
             "fifth": 4, "5th": 4, "last": n_options - 1}
     picks = [ords[w] for w in re.findall(r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b", r)]

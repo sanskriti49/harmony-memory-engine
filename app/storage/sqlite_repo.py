@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,7 @@ from app.memory.contracts import (
     OperationResult,
     OperationType,
 )
+from app.memory.privacy import check_persistable
 
 
 class RepositoryError(Exception):
@@ -47,6 +50,8 @@ class WriteRejectedError(RepositoryError):
 _UNSET: Any = object()
 
 REDACTED_PLACEHOLDER = "[removed at user request]"
+VOLATILE_PLACEHOLDER = "[conversation text is temporary]"
+TRANSCRIPT_CACHE_LIMIT = 2048
 
 _EXTRA_SCHEMA = [
     # Conversation threads and their owner. A thread id is never shared across users.
@@ -137,6 +142,8 @@ class SQLiteMemoryRepository:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self._transcript: OrderedDict[str, tuple[str, str, datetime, str]] = OrderedDict()
+        self._transcript_lock = threading.Lock()
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -147,6 +154,7 @@ class SQLiteMemoryRepository:
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA secure_delete = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
             yield conn
         finally:
@@ -235,6 +243,27 @@ class SQLiteMemoryRepository:
                 conn.execute("ALTER TABLE memories ADD COLUMN aux_embedding_json TEXT;")
             for stmt in _EXTRA_SCHEMA:
                 conn.execute(stmt)
+            tcols = {r["name"] for r in conn.execute("PRAGMA table_info(threads);")}
+            if "guest" not in tcols:
+                conn.execute("ALTER TABLE threads ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
+            wcols = {r["name"] for r in conn.execute("PRAGMA table_info(user_watermarks);")}
+            if "history_before" not in wcols:
+                conn.execute("ALTER TABLE user_watermarks ADD COLUMN history_before TEXT")
+                # Legacy transcripts may include secrets, assistant echoes and opt-outs.
+                conn.execute("UPDATE messages SET content = ?, redacted = 1, no_store = 1",
+                             (VOLATILE_PLACEHOLDER,))
+                conn.execute("DELETE FROM traces")
+                conn.execute("UPDATE extraction_jobs SET status = 'failed', error = 'source_unavailable' "
+                             "WHERE status IN ('pending','running','failed')")
+                for row in conn.execute("SELECT * FROM memories").fetchall():
+                    if not self._persistable_record(self._row_to_record(row)):
+                        conn.execute("DELETE FROM memories WHERE memory_id = ?", (row["memory_id"],))
+
+    @staticmethod
+    def _persistable_record(record: MemoryRecord) -> bool:
+        return record.sensitivity == "normal" and check_persistable(
+            [record.canonical_key, record.value, str(record.metadata.get("applies_when", ""))]
+        ).allowed
 
     @staticmethod
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
@@ -386,7 +415,7 @@ class SQLiteMemoryRepository:
                     """,
                     (user_id, current_iso),
                 ).fetchall()
-        return [self._row_to_record(r) for r in rows]
+        return [r for row in rows if self._persistable_record(r := self._row_to_record(row))]
 
     def get_revision(self, user_id: str, memory_id: str) -> Optional[int]:
         """Return the current revision of a user's memory, or None if not found."""
@@ -792,12 +821,51 @@ class SQLiteMemoryRepository:
             ).fetchall()
         return [r["thread_id"] for r in rows]
 
-    def set_thread_do_not_store(self, user_id: str, thread_id: str) -> None:
+    def set_thread_do_not_store(self, user_id: str, thread_id: str,
+                                requested_at: datetime | None = None) -> int:
+        at = requested_at or _utc_now()
         with self.transaction() as conn:
             conn.execute(
                 "UPDATE threads SET do_not_store = 1 WHERE user_id = ? AND thread_id = ?;",
                 (user_id, thread_id),
             )
+            conn.execute(
+                "UPDATE messages SET content = ?, no_store = 1, redacted = 1 WHERE user_id = ? AND thread_id = ?",
+                (REDACTED_PLACEHOLDER, user_id, thread_id),
+            )
+            conn.execute(
+                """UPDATE extraction_jobs SET status = 'cancelled' WHERE user_id = ? AND thread_id = ?
+                   AND status IN ('pending', 'running', 'failed')""",
+                (user_id, thread_id),
+            )
+            ids = conn.execute(
+                """SELECT m.memory_id FROM memories m WHERE m.user_id = ?
+                   AND (m.source_conversation_id = ? OR EXISTS (
+                     SELECT 1 FROM json_each(m.metadata_json, '$.provenance') p
+                     JOIN messages msg ON msg.message_id = p.value
+                     WHERE msg.user_id = m.user_id AND msg.thread_id = ?
+                   ))""",
+                (user_id, thread_id, thread_id),
+            ).fetchall()
+            deleted = self._forget_memories_tx(conn, user_id, [row["memory_id"] for row in ids], at)
+            if deleted:
+                self._retire_history_tx(conn, user_id, at, bulk=False)
+        if deleted:
+            self._drop_transcript(user_id, before=at)
+        self._drop_transcript(user_id, thread_id=thread_id)
+        return len(deleted)
+
+    def thread_is_guest(self, user_id: str, thread_id: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT 1 FROM threads WHERE thread_id = ? AND user_id = ? AND guest = 1",
+                (thread_id, user_id),
+            ).fetchone() is not None
+
+    def set_thread_guest(self, user_id: str, thread_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE threads SET guest = 1 WHERE user_id = ? AND thread_id = ?", (user_id, thread_id))
+        self._drop_transcript(user_id, thread_id=thread_id)
 
     def thread_do_not_store(self, user_id: str, thread_id: str) -> bool:
         with self._connect() as conn:
@@ -817,7 +885,8 @@ class SQLiteMemoryRepository:
         message_id: Optional[str] = None,
         idx: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Append a transcript message (idempotent on message_id)."""
+        """Persist message identity and order. Conversation text stays in process memory."""
+        observed_iso = _to_iso_us(observed_at)
         with self.transaction() as conn:
             owner = conn.execute(
                 "SELECT user_id FROM threads WHERE thread_id = ?;", (thread_id,)
@@ -829,8 +898,8 @@ class SQLiteMemoryRepository:
                     "SELECT * FROM messages WHERE message_id = ?;", (message_id,)
                 ).fetchone()
                 if existing is not None:
-                    if existing["user_id"] != user_id:
-                        raise MemoryNotFoundError("Message id belongs to another user.")
+                    if existing["user_id"] != user_id or existing["thread_id"] != thread_id:
+                        raise MemoryNotFoundError("Message id belongs to another thread.")
                     out = dict(existing)
                     out["observed_at"] = _from_iso(out["observed_at"])
                     out["existing"] = True
@@ -842,17 +911,44 @@ class SQLiteMemoryRepository:
                 ).fetchone()
                 idx = int(row["n"])
             mid = message_id or f"{thread_id}:m{idx}"
+            cutoff = self._history_cutoff_tx(conn, user_id)
+            hidden = bool(cutoff and observed_iso <= cutoff)
             conn.execute(
                 """
-                INSERT INTO messages (message_id, thread_id, user_id, idx, role, content, observed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
+                INSERT INTO messages (message_id, thread_id, user_id, idx, role, content, observed_at, no_store, redacted)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (mid, thread_id, user_id, idx, role, content, _to_iso_us(observed_at)),
+                (mid, thread_id, user_id, idx, role, VOLATILE_PLACEHOLDER, observed_iso, int(hidden), int(hidden)),
             )
             out = dict(conn.execute("SELECT * FROM messages WHERE message_id = ?;", (mid,)).fetchone())
             out["observed_at"] = _from_iso(out["observed_at"])
             out["existing"] = False
-            return out
+        if not hidden:
+            with self._transcript_lock:
+                self._transcript[mid] = (user_id, thread_id, observed_at, content)
+                if len(self._transcript) > TRANSCRIPT_CACHE_LIMIT:
+                    self._transcript.popitem(last=False)
+        return out
+
+    def _visible_message(self, row: sqlite3.Row) -> dict[str, Any]:
+        out = dict(row)
+        out["observed_at"] = _from_iso(out["observed_at"])
+        if not out["redacted"]:
+            with self._transcript_lock:
+                entry = self._transcript.get(out["message_id"])
+            out["content"] = entry[3] if entry else None
+        else:
+            out["content"] = None
+        return out
+
+    def _drop_transcript(self, user_id: str, *, thread_id: str | None = None,
+                         before: datetime | None = None) -> None:
+        with self._transcript_lock:
+            ids = [mid for mid, (uid, tid, observed, _) in self._transcript.items()
+                   if uid == user_id and (thread_id is None or tid == thread_id)
+                   and (before is None or observed <= before)]
+            for mid in ids:
+                self._transcript.pop(mid, None)
 
     def get_message(self, user_id: str, message_id: str) -> Optional[dict[str, Any]]:
         with self._connect() as conn:
@@ -862,9 +958,7 @@ class SQLiteMemoryRepository:
             ).fetchone()
         if row is None:
             return None
-        out = dict(row)
-        out["observed_at"] = _from_iso(out["observed_at"])
-        return out
+        return self._visible_message(row)
 
     def recent_messages(
         self, user_id: str, thread_id: str, limit: int = 8, before_idx: Optional[int] = None
@@ -882,12 +976,10 @@ class SQLiteMemoryRepository:
                        ORDER BY idx DESC LIMIT ?;""",
                     (user_id, thread_id, before_idx, limit),
                 ).fetchall()
-        out = []
-        for r in reversed(rows):
-            d = dict(r)
-            d["observed_at"] = _from_iso(d["observed_at"])
-            out.append(d)
-        return out
+        result = [self._visible_message(row) for row in reversed(rows)]
+        for message in result:
+            message["content"] = message["content"] or REDACTED_PLACEHOLDER
+        return result
 
     def mark_message_no_store(self, user_id: str, message_id: str, redact: bool = False) -> None:
         with self.transaction() as conn:
@@ -897,6 +989,11 @@ class SQLiteMemoryRepository:
                     "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
                     (REDACTED_PLACEHOLDER, user_id, message_id),
                 )
+        if redact:
+            with self._transcript_lock:
+                entry = self._transcript.get(message_id)
+                if entry and entry[0] == user_id:
+                    self._transcript.pop(message_id)
 
     # --- Suppression & watermarks ---
 
@@ -915,7 +1012,7 @@ class SQLiteMemoryRepository:
             )
             conn.execute(
                 """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ?
-                   WHERE user_id = ? AND message_id = ? AND status IN ('pending', 'running');""",
+                   WHERE user_id = ? AND message_id = ? AND status IN ('pending', 'running', 'failed');""",
                 (ts, user_id, mid),
             )
 
@@ -924,7 +1021,43 @@ class SQLiteMemoryRepository:
             row = conn.execute(
                 "SELECT forget_all_before FROM user_watermarks WHERE user_id = ?;", (user_id,)
             ).fetchone()
-        return _from_iso(row["forget_all_before"]) if row else None
+        return _from_iso(row["forget_all_before"]) if row and row["forget_all_before"] else None
+
+    @staticmethod
+    def _history_cutoff_tx(conn: sqlite3.Connection, user_id: str) -> str | None:
+        row = conn.execute(
+            "SELECT MAX(forget_all_before, COALESCE(history_before, '')) AS cutoff "
+            "FROM user_watermarks WHERE user_id = ?", (user_id,),
+        ).fetchone()
+        return row["cutoff"] if row else None
+
+    def _retire_history_tx(self, conn: sqlite3.Connection, user_id: str, at: datetime, *, bulk: bool) -> None:
+        ts = _to_iso_us(at)
+        conn.execute(
+            """INSERT INTO user_watermarks (user_id, forget_all_before, history_before)
+               VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
+               forget_all_before = MAX(user_watermarks.forget_all_before, excluded.forget_all_before),
+               history_before = MAX(COALESCE(user_watermarks.history_before, ''), excluded.history_before)""",
+            (user_id, ts if bulk else "", ts),
+        )
+
+        conn.execute(
+            """UPDATE messages SET content = ?, redacted = 1, no_store = 1
+               WHERE user_id = ? AND observed_at <= ? AND redacted = 0""",
+            (REDACTED_PLACEHOLDER, user_id, ts),
+        )
+        conn.execute(
+            """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ? WHERE user_id = ?
+               AND status IN ('pending', 'running', 'failed') AND message_id IN
+                 (SELECT message_id FROM messages WHERE user_id = ? AND observed_at <= ?)""",
+            (_to_iso(_utc_now()), user_id, user_id, ts),
+        )
+
+    def retire_history(self, user_id: str, at: datetime) -> None:
+        """Suppress pending and historical disclosures when forgetting finds no saved row."""
+        with self.transaction() as conn:
+            self._retire_history_tx(conn, user_id, at, bulk=False)
+        self._drop_transcript(user_id, before=at)
 
     # --- Guarded, transactional memory writes ---
 
@@ -943,11 +1076,7 @@ class SQLiteMemoryRepository:
         observed = candidate.source_observed_at
         if observed is None:
             raise WriteRejectedError("missing_source_time")
-        wm = conn.execute(
-            "SELECT forget_all_before FROM user_watermarks WHERE user_id = ?;", (user_id,)
-        ).fetchone()
-        if wm is not None and _to_iso_us(observed) <= wm["forget_all_before"]:
-            raise WriteRejectedError("source_before_forget_all")
+        cutoff = self._history_cutoff_tx(conn, user_id)
         sources = list(dict.fromkeys(
             candidate.source_message_ids
             + ([candidate.source_message_id] if candidate.source_message_id else [])
@@ -956,20 +1085,24 @@ class SQLiteMemoryRepository:
             raise WriteRejectedError("missing_provenance")
         for mid in sources:
             msg = conn.execute(
-                "SELECT user_id, role, no_store, redacted, thread_id FROM messages WHERE message_id = ?;",
+                "SELECT user_id, role, no_store, redacted, thread_id, observed_at FROM messages WHERE message_id = ?;",
                 (mid,),
             ).fetchone()
             if msg is None or msg["user_id"] != user_id:
                 raise WriteRejectedError("unknown_source_message")
             if msg["role"] != "user":
                 raise WriteRejectedError("non_user_source")
+            if thread_id is not None and msg["thread_id"] != thread_id:
+                raise WriteRejectedError("source_thread_mismatch")
+            if cutoff and msg["observed_at"] <= cutoff:
+                raise WriteRejectedError("source_before_forget")
             if msg["no_store"] or msg["redacted"]:
                 raise WriteRejectedError("source_no_store")
             thr = conn.execute(
-                "SELECT do_not_store FROM threads WHERE thread_id = ? AND user_id = ?;",
+                "SELECT do_not_store, guest FROM threads WHERE thread_id = ? AND user_id = ?;",
                 (msg["thread_id"], user_id),
             ).fetchone()
-            if thr is None or thr["do_not_store"]:
+            if thr is None or thr["do_not_store"] or thr["guest"]:
                 raise WriteRejectedError("thread_do_not_store")
             sup = conn.execute(
                 "SELECT 1 FROM suppressed_sources WHERE user_id = ? AND message_id = ?;",
@@ -998,6 +1131,10 @@ class SQLiteMemoryRepository:
         """
         ts = _to_iso(now or _utc_now())
         with self.transaction() as conn:
+            if candidate.sensitivity != "normal" or not check_persistable([
+                candidate.canonical_key, candidate.value, str(candidate.metadata.get("applies_when", "")),
+            ]).allowed:
+                raise WriteRejectedError("policy_rejected")
             self._write_guard_tx(conn, user_id, candidate, thread_id)
             if operation == OperationType.ADD:
                 mid = str(uuid.uuid4())
@@ -1024,29 +1161,20 @@ class SQLiteMemoryRepository:
                     meta.get("provenance", []) + new_meta.get("provenance", [])
                 ))
                 if existing["canonical_key"] != candidate.canonical_key:
-                    clash = conn.execute(
-                        "SELECT 1 FROM memories WHERE user_id = ? AND canonical_key = ? AND memory_id != ?;",
-                        (user_id, candidate.canonical_key, target_memory_id),
-                    ).fetchone()
-                    if clash is None:
-                        conn.execute(
-                            "UPDATE memories SET canonical_key = ? WHERE user_id = ? AND memory_id = ?;",
-                            (candidate.canonical_key, user_id, target_memory_id),
-                        )
+                    raise WriteRejectedError("update_slot_mismatch")
                 self._update_in_tx(
                     conn, user_id, target_memory_id, expected_revision,
                     value=candidate.value, category=candidate.category,
                     sensitivity=candidate.sensitivity, expires_at=candidate.expires_at,
                     embedding=candidate.embedding, aux_embedding=candidate.aux_embedding,
                     metadata=new_meta, source_observed_at=candidate.source_observed_at,
-                    now=now,
+                    now=_from_iso(ts),
                 )
                 mid = target_memory_id
             else:
                 raise WriteRejectedError(f"unsupported_operation:{operation.value}")
-        rec = self.get_by_id(user_id, mid)
-        assert rec is not None
-        return rec
+            row = conn.execute("SELECT * FROM memories WHERE user_id = ? AND memory_id = ?", (user_id, mid)).fetchone()
+            return self._row_to_record(row)
 
     def invalidate_memory(
         self,
@@ -1055,6 +1183,7 @@ class SQLiteMemoryRepository:
         expected_revision: int,
         source_message_id: str,
         source_observed_at: datetime,
+        thread_id: str | None = None,
     ) -> bool:
         """Delete a memory the user said is no longer true ("I no longer work at X").
 
@@ -1073,11 +1202,10 @@ class SQLiteMemoryRepository:
                 raise StaleRevisionError("Concurrent modification detected.")
             if existing["source_observed_at"] and _to_iso_us(source_observed_at) < existing["source_observed_at"]:
                 raise WriteRejectedError("older_than_current")
-            msg = conn.execute(
-                "SELECT role, user_id FROM messages WHERE message_id = ?;", (source_message_id,)
-            ).fetchone()
-            if msg is None or msg["user_id"] != user_id or msg["role"] != "user":
-                raise WriteRejectedError("unknown_source_message")
+            self._write_guard_tx(conn, user_id, MemoryCandidate(
+                canonical_key=existing["canonical_key"], value=existing["value"],
+                source_message_id=source_message_id, source_observed_at=source_observed_at,
+            ), thread_id)
             self._add_tombstone_tx(conn, user_id, existing["canonical_key"], source_observed_at)
             conn.execute(
                 "DELETE FROM memories WHERE user_id = ? AND memory_id = ?;", (user_id, memory_id)
@@ -1091,8 +1219,6 @@ class SQLiteMemoryRepository:
         user_id: str,
         memory_ids: list[str],
         requested_at: datetime,
-        *,
-        redact_sources: bool = True,
     ) -> list[str]:
         """Forget specific memories in one transaction. Returns ids actually deleted.
 
@@ -1101,60 +1227,44 @@ class SQLiteMemoryRepository:
         extraction cannot re-create it, and redacts those messages in the thread
         transcript so the content is not re-read by later turns.
         """
-        deleted: list[str] = []
         with self.transaction() as conn:
-            for mem_id in dict.fromkeys(memory_ids):
-                row = conn.execute(
-                    "SELECT canonical_key, metadata_json FROM memories WHERE user_id = ? AND memory_id = ?;",
-                    (user_id, mem_id),
-                ).fetchone()
-                if row is None:
-                    continue
-                meta = json.loads(row["metadata_json"] or "{}")
-                sources = [s for s in meta.get("provenance", []) if isinstance(s, str)]
-                self._add_tombstone_tx(conn, user_id, row["canonical_key"], requested_at)
-                self._suppress_sources_tx(conn, user_id, sources)
-                if redact_sources and sources:
-                    conn.executemany(
-                        "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
-                        [(REDACTED_PLACEHOLDER, user_id, s) for s in sources],
-                    )
-                conn.execute(
-                    "DELETE FROM memories WHERE user_id = ? AND memory_id = ?;", (user_id, mem_id)
-                )
-                deleted.append(mem_id)
+            deleted = self._forget_memories_tx(conn, user_id, memory_ids, requested_at)
+            if deleted:
+                self._retire_history_tx(conn, user_id, requested_at, bulk=False)
+        if deleted:
+            self._drop_transcript(user_id, before=requested_at)
         return deleted
 
-    def forget_all(self, user_id: str, requested_at: datetime, *, redact_sources: bool = True) -> int:
-        """Forget every memory of user_id and refuse any write sourced at/before requested_at."""
+    def _forget_memories_tx(self, conn: sqlite3.Connection, user_id: str, memory_ids: list[str],
+                            requested_at: datetime) -> list[str]:
+        deleted: list[str] = []
+        for mem_id in dict.fromkeys(memory_ids):
+            row = conn.execute(
+                """SELECT canonical_key, metadata_json FROM memories WHERE user_id = ? AND memory_id = ?
+                   AND (source_observed_at IS NULL OR source_observed_at <= ?)""",
+                (user_id, mem_id, _to_iso_us(requested_at)),
+            ).fetchone()
+            if row is None:
+                continue
+            meta = json.loads(row["metadata_json"] or "{}")
+            sources = [s for s in meta.get("provenance", []) if isinstance(s, str)]
+            self._add_tombstone_tx(conn, user_id, row["canonical_key"], requested_at)
+            self._suppress_sources_tx(conn, user_id, sources)
+            conn.execute("DELETE FROM memories WHERE user_id = ? AND memory_id = ?;", (user_id, mem_id))
+            deleted.append(mem_id)
+        return deleted
+
+    def forget_all(self, user_id: str, requested_at: datetime) -> int:
+        """Remove all memories and retire all prior conversation context for this user."""
         with self.transaction() as conn:
-            rows = conn.execute(
-                "SELECT memory_id, metadata_json FROM memories WHERE user_id = ?;", (user_id,)
-            ).fetchall()
-            sources: list[str] = []
-            for r in rows:
-                meta = json.loads(r["metadata_json"] or "{}")
-                sources.extend(s for s in meta.get("provenance", []) if isinstance(s, str))
-            self._suppress_sources_tx(conn, user_id, list(dict.fromkeys(sources)))
-            if redact_sources and sources:
-                conn.executemany(
-                    "UPDATE messages SET content = ?, redacted = 1 WHERE user_id = ? AND message_id = ?;",
-                    [(REDACTED_PLACEHOLDER, user_id, s) for s in dict.fromkeys(sources)],
-                )
-            wm = _to_iso_us(requested_at)
-            conn.execute(
-                """INSERT INTO user_watermarks (user_id, forget_all_before) VALUES (?, ?)
-                   ON CONFLICT(user_id) DO UPDATE SET forget_all_before =
-                   MAX(user_watermarks.forget_all_before, excluded.forget_all_before);""",
-                (user_id, wm),
+            self._retire_history_tx(conn, user_id, requested_at, bulk=True)
+            cur = conn.execute(
+                "DELETE FROM memories WHERE user_id = ? AND (source_observed_at IS NULL OR source_observed_at <= ?)",
+                (user_id, _to_iso_us(requested_at)),
             )
-            conn.execute(
-                """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ?
-                   WHERE user_id = ? AND status IN ('pending', 'running');""",
-                (_to_iso(_utc_now()), user_id),
-            )
-            cur = conn.execute("DELETE FROM memories WHERE user_id = ?;", (user_id,))
-            return cur.rowcount
+            count = cur.rowcount
+        self._drop_transcript(user_id, before=requested_at)
+        return count
 
     # --- Extraction jobs (identifiers only) ---
 
@@ -1166,8 +1276,12 @@ class SQLiteMemoryRepository:
             cur = conn.execute(
                 """INSERT OR IGNORE INTO extraction_jobs
                    (job_id, user_id, thread_id, message_id, status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'pending', ?, ?);""",
-                (job_id, user_id, thread_id, message_id, ts, ts),
+                   SELECT ?, m.user_id, m.thread_id, m.message_id, 'pending', ?, ?
+                   FROM messages m JOIN threads t ON t.thread_id = m.thread_id
+                   WHERE m.user_id = ? AND m.thread_id = ? AND m.message_id = ?
+                     AND m.role = 'user' AND m.no_store = 0 AND m.redacted = 0
+                     AND t.do_not_store = 0 AND t.guest = 0;""",
+                (job_id, ts, ts, user_id, thread_id, message_id),
             )
             return job_id if cur.rowcount == 1 else None
 

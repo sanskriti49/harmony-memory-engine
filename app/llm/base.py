@@ -40,6 +40,8 @@ class LLMUsage:
     completion_tokens: dict[str, int] = field(default_factory=dict)
     latency_ms: dict[str, list[float]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
+    attempts: dict[str, int] = field(default_factory=dict)
+    errors: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record(self, purpose: str, prompt: int, completion: int, ms: float) -> None:
@@ -47,11 +49,19 @@ class LLMUsage:
             self.calls[purpose] = self.calls.get(purpose, 0) + 1
             self.prompt_tokens[purpose] = self.prompt_tokens.get(purpose, 0) + prompt
             self.completion_tokens[purpose] = self.completion_tokens.get(purpose, 0) + completion
-            self.latency_ms.setdefault(purpose, []).append(ms)
+            samples = self.latency_ms.setdefault(purpose, [])
+            samples.append(ms)
+            if len(samples) >= 4096:
+                del samples[:2048]
 
-    def record_failure(self, purpose: str) -> None:
+    def record_attempt(self, purpose: str) -> None:
+        with self._lock:
+            self.attempts[purpose] = self.attempts.get(purpose, 0) + 1
+
+    def record_failure(self, purpose: str, code: str = "provider_error") -> None:
         with self._lock:
             self.failures[purpose] = self.failures.get(purpose, 0) + 1
+            self.errors[code] = self.errors.get(code, 0) + 1
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -60,6 +70,8 @@ class LLMUsage:
                 "prompt_tokens": dict(self.prompt_tokens),
                 "completion_tokens": dict(self.completion_tokens),
                 "failures": dict(self.failures),
+                "attempts": dict(self.attempts),
+                "errors": dict(self.errors),
                 "latency_ms": {k: list(v) for k, v in self.latency_ms.items()},
             }
 
@@ -112,23 +124,17 @@ def structured_call(
     Raises LLMUnavailableError / LLMInvalidOutputError; never returns a default.
     """
     convo = list(messages)
-    last_err: Exception | None = None
+    validation_retries = min(validation_retries, getattr(llm, "validation_retries", 1))
+    extras = {"response_schema": schema.model_json_schema()} if getattr(llm, "supports_json_schema", False) else {}
     for _attempt in range(validation_retries + 1):
-        text = llm.complete(
-            convo, purpose=purpose, json_mode=True, max_tokens=max_tokens, model=model
-        )
         try:
+            text = llm.complete(
+                convo, purpose=purpose, json_mode=True, max_tokens=max_tokens, model=model, **extras
+            )
             return schema.model_validate(_extract_json(text))
-        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
-            last_err = exc
-            convo = convo + [
-                {"role": "assistant", "content": text[:2000]},
-                {
-                    "role": "user",
-                    "content": "That output was invalid ("
-                    + str(exc)[:300]
-                    + "). Reply again with ONLY a JSON object matching the required schema.",
-                },
-            ]
-    llm.usage.record_failure(purpose)
-    raise LLMInvalidOutputError(f"{purpose}: invalid structured output: {last_err}")
+        except LLMInvalidOutputError:
+            pass  # provider recorded the failed completion
+        except (json.JSONDecodeError, ValidationError, ValueError):
+            llm.usage.record_failure(purpose, "invalid_structured_output")
+        convo = messages + [{"role": "user", "content": "Return only a JSON object with the required fields."}]
+    raise LLMInvalidOutputError(f"{purpose}: invalid structured output")

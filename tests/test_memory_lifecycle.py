@@ -324,13 +324,13 @@ def test_in_flight_extraction_cannot_resurrect_after_forget(svc):
 def test_forget_all_watermark_blocks_pending_and_old_replays(make_services):
     s = make_services(mode="background")
     try:
-        s.llm.add("extraction", extraction(prop(key="city", value="Lives in Pune", evidence="I live in Pune")))
         t = s.assistant.new_thread("u1")
         s.engine.record_message("u1", t, "user", "I live in Pune", observed_at=at(0))
         s.engine.delete_all("u1", requested_at=at(5))
         s.engine.schedule_extraction("u1", t, f"{t}:m0")   # late job for an old message
         s.engine.flush()
         assert s.engine.list_memories("u1") == []
+        assert not s.llm.calls  # suppressed sources are rejected before even enqueuing
         # A deliberate new disclosure after the deletion is allowed.
         s.llm.add("extraction", extraction(prop(key="city", value="Lives in Goa", evidence="I live in Goa")))
         s.assistant.run_turn("u1", t, "I live in Goa now", observed_at=at(10))

@@ -12,7 +12,9 @@ Provider errors never cause a deletion; they degrade to clarification.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, Optional
 
 import numpy as np
@@ -20,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.llm.base import LLMError, LLMProvider, structured_call
 from app.memory.contracts import MemoryRecord
-from app.memory.text import overlap
+from app.memory.text import normalize, overlap
 
 CANDIDATE_MIN = 0.42
 CANDIDATE_MIN_LLM = 0.25   # the LLM chooses among weaker candidates; rules alone need stronger ones
@@ -72,11 +74,12 @@ def resolve(
     request_text: str,
     recently_used_ids: list[str],
     llm: Optional[LLMProvider],
+    now: datetime,
 ) -> ForgetResolution:
-    records = engine.repo.list_memories(user_id)
+    records = engine.list_memories(user_id, now=now)
     if anaphoric:
         recent = engine.repo.recent_messages(user_id, thread_id, limit=6, before_idx=current_message_idx)
-        prev_user = [m for m in recent if m["role"] == "user"][-1:]
+        prev_user = [m for m in recent if m["role"] == "user" and not m["redacted"]][-1:]
         prev_ids = {m["message_id"] for m in prev_user}
         written = [r for r in records if prev_ids & set(r.metadata.get("provenance", []))]
         if len(written) == 1:
@@ -95,11 +98,21 @@ def resolve(
                 return ForgetResolution("ambiguous", options=[r.memory_id for r in used],
                                         suppress_message_ids=list(prev_ids), method="recently_used")
             return ForgetResolution("decline_recent", suppress_message_ids=list(prev_ids), method="provenance")
-        if len(used) == 1:
-            return ForgetResolution("targets", [used[0].memory_id], method="recently_used")
-        if len(used) > 1:
+        if used:
             return ForgetResolution("ambiguous", options=[r.memory_id for r in used], method="recently_used")
         return ForgetResolution("none", method="no_referent")
+
+    exact_phrase = re.sub(r"^(?:my|the|your|about|that)\s+", "", normalize(phrase))
+    exact = [r for r in records if exact_phrase and
+             f" {exact_phrase} " in f" {normalize(r.canonical_key + ' ' + r.value)} "]
+    if exact and not group:
+        related_roots = {r.canonical_key.removesuffix(".name") + "." for r in exact
+                         if r.canonical_key.endswith(".name")}
+        options = [r.memory_id for r in records if r in exact or
+                   any(r.canonical_key.startswith(root) for root in related_roots)]
+        if len(options) == 1:
+            return ForgetResolution("targets", options, method="exact")
+        return ForgetResolution("ambiguous", options=options[:8], method="exact")
 
     all_scored = _score(engine, phrase, records)
     if llm is not None:
@@ -129,17 +142,11 @@ def resolve(
                 return ForgetResolution("ambiguous", options=ids, method="llm")
             return ForgetResolution("targets", ids, method="llm")
         except LLMError:
-            pass  # degrade to deterministic rules below; never delete on a guess
+            return ForgetResolution("ambiguous", options=[r.memory_id for _, r in llm_scored[:4]],
+                                    method="resolver_unavailable")
 
     if not scored:
         return ForgetResolution("none", method="semantic")
-    top = scored[0][0]
-    if group:
-        ids = [r.memory_id for s, r in scored if s >= max(CANDIDATE_MIN, top - 0.2)]
-        return ForgetResolution("targets", ids, method="semantic_group")
-    second = scored[1][0] if len(scored) > 1 else 0.0
-    if top >= CLEAR_WIN and top - second >= CLEAR_MARGIN:
-        return ForgetResolution("targets", [scored[0][1].memory_id], method="semantic")
     return ForgetResolution("ambiguous", options=[r.memory_id for _, r in scored[:4]], method="semantic")
 
 
@@ -150,6 +157,6 @@ def match_option_by_text(engine, reply: str, options: list[MemoryRecord]) -> Opt
     scored = _score(engine, reply, options)
     top_s, top_r = scored[0]
     second = scored[1][0] if len(scored) > 1 else 0.0
-    if top_s >= 0.45 and top_s - second >= 0.1:
+    if overlap(reply, top_r.value) >= 0.5 and top_s >= 0.45 and top_s - second >= 0.1:
         return next(i for i, r in enumerate(options) if r.memory_id == top_r.memory_id)
     return None

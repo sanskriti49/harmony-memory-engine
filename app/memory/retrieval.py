@@ -10,6 +10,7 @@ Only current, unexpired records are considered (expired rows are filtered in SQL
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -18,38 +19,73 @@ import numpy as np
 
 from app.memory.contracts import MemoryRecord
 from app.memory.embeddings import Embedder
-from app.memory.text import overlap
-import re
+from app.memory.text import normalize, overlap
+from app.storage.sqlite_repo import SQLiteMemoryRepository
 
-# Generic query/memory domains (not dataset facts). Embeddings alone miss links such as
-# "read a file line by line" <-> "main language is Rust"; a shared domain makes the
-# memory eligible, but it still needs a non-trivial score to be selected.
+# Match query intent to specific preference dimensions. A language or unit
+# named in a memory does not make arbitrary facts in that domain relevant.
 _DOMAINS = {
-    "coding": r"\bcode|coding|program|python|java\b|rust\b|golang|javascript|typescript|c\+\+|function|"
-              r"script|compile|debug|bug|regex|sql|api\b|array|loop|class\b|library|framework|algorithm|"
-              r"\bdsa\b|leetcode|interview|read (a|the) file|parse|git\b|terminal|software|developer",
-    "measurement": r"\bkm\b|kilomet|\bmiles?\b|distance|how far|pace|temperature|fahrenheit|celsius|weather|"
-                   r"oven|weigh|grams?\b|ounces?|pounds|\bkg\b|recipe|bake|baking|cook|flour|measure|units?\b|run\b|running",
-    "food": r"\b(recipe|cook|dinner|lunch|breakfast|meal|food|eat(s|ing)?\b|diet|vegetarian|vegan|ingredient|bake|restaurant|snack)",
-    "travel_local": r"trip|travel|itinerary|visit|flight|hotel|day trips?|nearby|near me|where i live|local|city|weather|commute",
-    "fitness": r"\brun\b|running|marathon|10k|5k|training|workout|gym|exercise|race|long run|pace",
-    "writing": r"novel|chapter|story|character|plot|scene|draft|edit(or|ing)?\b|manuscript|book",
+    "coding": r"code|coding|programming|script|compile|debug|regex|sql|api|array|algorithm|dsa|leetcode|read (?:a|the) file|sort (?:a|the) list",
+    "weight": r"weigh\w*|weight|grams?|ounces?|kilograms?|kg|flour|butter|ingredients?",
+    "temperature": r"weather|forecast|temperature|heatwave|celsius|fahrenheit|oven|preheat",
+    "distance": r"km|kilomet(?:re|er)s?|miles?|distances?|how far|long run|runs?|running|pace|marathon|commute",
+    "volume": r"cups?|millilit(?:re|er)s?|ml|lit(?:re|er)s?|fluid ounces?|tablespoons?|teaspoons?",
+    "food": r"recipes?|cook\w*|dinner|lunch|breakfast|meals?|food|eat(?:s|ing)?|diet|vegetarian|vegan|ingredients?|bak(?:e|ing)|restaurants?|snacks?",
 }
-_DOMAIN_RX = {k: re.compile(v, re.I) for k, v in _DOMAINS.items()}
-DOMAIN_BONUS = 0.25
-DOMAIN_MIN_SEMANTIC = 0.05
+_DOMAIN_RX = {k: re.compile(r"\b(?:" + v + r")\b", re.I) for k, v in _DOMAINS.items()}
+_UNIT = {
+    "weight": r"\b(?:weight|grams?|g|ounces?|pounds?|kg|kilograms?)\b",
+    "temperature": r"\b(?:temp(?:erature)?|celsius|fahrenheit|kelvin)\b",
+    "distance": r"\b(?:distance|kilomet(?:re|er)s?|km|miles?|yards?|met(?:er|re)s?)\b",
+    "volume": r"\b(?:volume|cups?|lit(?:re|er)s?|millilit(?:re|er)s?|tablespoons?)\b",
+}
+_LANGUAGE = r"python|java|javascript|typescript|rust|golang|kotlin|swift|ruby|scala|c\+\+|c#"
+_CODING_SCOPE = {
+    "dsa": r"\b(?:dsa|algorithms?|data structures?|competitive programming|leetcode)\b",
+    "ml": r"\b(?:ml|machine learning|data science|neural networks?)\b",
+    "web": r"\b(?:web|frontend|front.end|backend|back.end)\b",
+}
 
 
 def domains(text: str) -> set[str]:
     return {k for k, rx in _DOMAIN_RX.items() if rx.search(text or "")}
-from app.storage.sqlite_repo import SQLiteMemoryRepository
 
-# Calibrated on evaluation/fixtures/retrieval_cases.json with all-MiniLM-L6-v2
-# (see docs/handoff.md); re-tune if the embedding model changes.
+
+def _applicability(record: MemoryRecord, query: str, tags: set[str]) -> tuple[bool, str]:
+    """Return whether a recognizable preference can apply and its matching intent."""
+    key = re.sub(r"[._]", " ", record.canonical_key)
+    value = record.value
+    what = f"{key} {value}".lower()
+    # Unqualified legacy slots also appear as facts, so recognize units in their statement.
+    unit_preference = re.search(r"\bunits?\b", key) or (
+        re.search(r"\b(?:prefers?|uses?|measures? in|thinks? in)\b", value, re.I)
+        and any(re.search(pattern, value, re.I) for pattern in _UNIT.values())
+    )
+    if unit_preference:
+        dimensions = {name for name, pattern in _UNIT.items() if re.search(pattern, what)}
+        if "food" in tags and not re.search(r"\b(?:body|scale|weight loss|weigh myself)\b", query, re.I):
+            tags = tags | {"weight", "volume"}
+        shared = tags & dimensions
+        return bool(shared), ",".join(sorted(shared))
+    if re.search(r"\b(?:programming language|main language|coding language)\b", what) or (
+        re.search(r"(?<!\w)(?:" + _LANGUAGE + r")(?!\w)", what)
+        and re.search(r"\b(?:prefers?|uses?)\b", what)
+    ):
+        explicit = re.findall(r"\b(?:in|using|with)\s+(" + _LANGUAGE + r")(?!\w)", query, re.I)
+        if explicit and not any(re.search(r"(?<!\w)" + re.escape(lang) + r"(?!\w)", what, re.I) for lang in explicit):
+            return False, ""
+        scope = f"{what} {record.metadata.get('applies_when', '')}".lower()
+        scopes = {k for k, pattern in _CODING_SCOPE.items() if re.search(pattern, scope)}
+        matches_scope = any(re.search(_CODING_SCOPE[k], query, re.I) for k in scopes)
+        applies = (not scopes and "coding" in tags) or matches_scope
+        return applies, "coding" if applies else ""
+    if re.search(r"\b(?:vegetarian|vegan|dietary preference|pescatarian)\b", what):
+        return "food" in tags, "food" if "food" in tags else ""
+    return True, ""
+
 RELEVANCE_THRESHOLD = 0.40
 APPLIES_WEIGHT = 0.9
 LEXICAL_WEIGHT = 0.15
-DUPLICATE_COSINE = 0.92
 MAX_TOPICAL = 5
 MAX_STANDING = 3
 TOKEN_BUDGET = 350
@@ -102,46 +138,54 @@ def retrieve(
     dim = qv.shape[1]
 
     # Re-embed any record whose stored vector is missing or from another model/dim.
-    missing = [r for r in records if _vec(r.embedding, dim) is None]
+    missing = [r for r in records if _vec(r.embedding, dim) is None
+               or r.metadata.get('embedding_model', embedder.name) != embedder.name]
+    reembedded = {r.memory_id for r in missing}
     if missing:
         fresh = embedder.embed([r.value for r in missing])
         for r, v in zip(missing, fresh):
             r.embedding = v.tolist()
 
-    q_domains = set().union(*(domains(q) for q in queries))
+    effective_query = queries[-1]
+    q_domains = domains(effective_query)
     scored: list[Selected] = []
     for r in records:
         c = _vec(r.embedding, dim)
-        a = _vec(r.aux_embedding, dim)
+        if not is_standing(r):
+            eligible, intent = _applicability(r, effective_query, q_domains)
+            if not eligible:
+                continue
+        else:
+            intent = ""
+        a = _vec(r.aux_embedding, dim) if r.memory_id not in reembedded else None
         sem_c = float(np.max(qv @ c))
         sem_a = float(np.max(qv @ a)) if a is not None and not is_standing(r) else 0.0
-        lex = max(overlap(q, f"{r.value} {r.metadata.get('applies_when', '')}") for q in queries)
-        final = max(sem_c, APPLIES_WEIGHT * sem_a) + LEXICAL_WEIGHT * lex
-        # memory domain from what it *is* (key + value), not from its free-text applies_when
-        shared = q_domains & domains(f"{r.canonical_key.replace('_', ' ').replace('.', ' ')} {r.value}")
-        if shared and max(sem_c, sem_a) >= DOMAIN_MIN_SEMANTIC:
-            final += DOMAIN_BONUS
+        lex = max(overlap(q, r.value) for q in queries)
+        # Applicability wording is supplied by the model. On its own it is too broad
+        # to surface a personal fact unless content independently supports relevance.
+        final = max(sem_c, APPLIES_WEIGHT * sem_a if lex >= 0.25 else 0.0) + LEXICAL_WEIGHT * lex
         reasons: list[str] = []
         if is_standing(r):
             reasons.append("standing_communication_preference")
-        if final >= RELEVANCE_THRESHOLD:
+        elif intent:
+            reasons.append("intent:" + intent)
+            final = max(final, RELEVANCE_THRESHOLD + 0.08)
+        elif final >= RELEVANCE_THRESHOLD and (sem_c >= 0.48 or lex >= 0.25):
             reasons.append("content_match" if sem_c >= APPLIES_WEIGHT * sem_a else "applicability_match")
-            if shared:
-                reasons.append("domain:" + ",".join(sorted(shared)))
         scored.append(
             Selected(
                 memory=r,
                 score=final,
                 reasons=reasons,
                 scores={"semantic_content": round(sem_c, 3), "semantic_applies": round(sem_a, 3),
-                        "lexical": round(lex, 3), "domain_bonus": DOMAIN_BONUS if shared and max(sem_c, sem_a) >= DOMAIN_MIN_SEMANTIC else 0.0,
+                        "lexical": round(lex, 3),
                         "final": round(final, 3)},
             )
         )
 
     standing = sorted((s for s in scored if "standing_communication_preference" in s.reasons),
                       key=lambda s: (s.score, s.memory.updated_at), reverse=True)[:MAX_STANDING]
-    topical = sorted((s for s in scored if s.reasons and s not in standing),
+    topical = sorted((s for s in scored if s.reasons and not is_standing(s.memory)),
                      key=lambda s: (s.score, s.memory.updated_at), reverse=True)
 
     chosen: list[Selected] = []
@@ -149,8 +193,7 @@ def retrieve(
     for s in standing + topical:
         if s in topical and sum(1 for x in chosen if x in topical) >= k:
             break
-        v = _vec(s.memory.embedding, dim)
-        if any(float(v @ _vec(x.memory.embedding, dim)) >= DUPLICATE_COSINE for x in chosen):
+        if any(normalize(s.memory.value) == normalize(x.memory.value) for x in chosen):
             continue  # near-duplicate of something already selected
         cost = max(1, len(s.memory.value) // 4 + 4)
         if cost > budget:

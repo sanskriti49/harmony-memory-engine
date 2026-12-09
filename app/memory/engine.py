@@ -21,8 +21,8 @@ from app.memory.embeddings import Embedder
 from app.memory.extraction import Proposal, extract
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
-from app.memory.text import is_trivial_ack
-from app.memory.privacy import is_injection_source
+from app.memory.text import is_trivial_ack, overlap
+from app.memory.privacy import is_guest_source, is_injection_source
 from app.storage.sqlite_repo import (
     DuplicateKeyError,
     MemoryNotFoundError,
@@ -76,6 +76,7 @@ class MemoryEngine:
         *,
         extraction_mode: str = "background",
         extraction_model: Optional[str] = None,
+        reconciliation_model: Optional[str] = None,
         start_worker: bool = True,
     ) -> None:
         self.repo = repo
@@ -83,13 +84,18 @@ class MemoryEngine:
         self.embedder = embedder
         self.extraction_mode = extraction_mode
         self.extraction_model = extraction_model or None
+        self.reconciliation_model = reconciliation_model or self.extraction_model
         self.stats = {"jobs_done": 0, "jobs_failed": 0, "jobs_cancelled": 0}
         self.stage_latency_ms: dict[str, list[float]] = {}
         self._q: "queue.Queue[str]" = queue.Queue(maxsize=1000)
         self._worker: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        self._user_locks = [threading.RLock() for _ in range(128)]
         if extraction_mode == "background" and start_worker:
             self._start_worker()
+
+    def user_lock(self, user_id: str):
+        return self._user_locks[hash(user_id) % len(self._user_locks)]
 
     # ---------------- threads / transcript ----------------
 
@@ -123,7 +129,10 @@ class MemoryEngine:
     # ---------------- write pipeline (stages are graph nodes) ----------------
 
     def _lat(self, stage: str, ms: float) -> None:
-        self.stage_latency_ms.setdefault(stage, []).append(ms)
+        samples = self.stage_latency_ms.setdefault(stage, [])
+        samples.append(ms)
+        if len(samples) >= 4096:
+            del samples[:2048]
 
     def propose(self, user_id: str, thread_id: str, message_ids: list[str],
                 now: Optional[datetime] = None) -> ProposalBatch:
@@ -136,9 +145,15 @@ class MemoryEngine:
                   and m["thread_id"] == thread_id]
         observed = max((m["observed_at"] for m in usable), default=now or utcnow())
         batch = ProposalBatch(user_id, thread_id, [m["message_id"] for m in usable],
-                              [m["content"] for m in usable], observed, now or observed)
+                              [m["content"] for m in usable if m["content"] is not None], observed, now or observed)
         if not usable:
             batch.skipped_reason = "no_storable_user_message"
+            return batch
+        if len(batch.user_texts) != len(usable):
+            batch.skipped_reason = "source_unavailable"
+            return batch
+        if any(is_guest_source(m["content"]) for m in usable) or self.repo.thread_is_guest(user_id, thread_id):
+            batch.skipped_reason = "guest"
             return batch
         if any(is_injection_source(m["content"]) for m in usable):
             batch.skipped_reason = "injection_source"
@@ -154,13 +169,16 @@ class MemoryEngine:
 
         first_idx = min(m["idx"] for m in usable)
         ctx = [(m["role"], m["content"]) for m in
-               self.repo.recent_messages(user_id, thread_id, limit=4, before_idx=first_idx)]
-        batch.all_records = self.repo.list_memories(user_id, now=batch.now)
-        existing = batch.all_records
+               self.repo.recent_messages(user_id, thread_id, limit=4, before_idx=first_idx)
+               if not m["redacted"] and not m["no_store"] and m["observed_at"] <= observed]
+        batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
+        existing = [r for r in batch.all_records if (r.expires_at is None or r.expires_at > batch.now)
+                    and (r.source_observed_at is None or r.source_observed_at <= observed)]
         if len(existing) > MAX_EXISTING_IN_PROMPT:
             q = self.embedder.embed([" ".join(batch.user_texts)])[0]
             def sim(r: MemoryRecord) -> float:
-                return float(np.dot(q, np.asarray(r.embedding))) if r.embedding and len(r.embedding) == len(q) else 0.0
+                semantic = float(np.dot(q, np.asarray(r.embedding))) if r.embedding and len(r.embedding) == len(q) else 0.0
+                return semantic + 0.25 * overlap(" ".join(batch.user_texts), f"{r.canonical_key} {r.value}")
             existing = sorted(existing, key=sim, reverse=True)[:MAX_EXISTING_IN_PROMPT]
         batch.alias_map = {f"E{i + 1}": r for i, r in enumerate(existing)}
 
@@ -191,21 +209,25 @@ class MemoryEngine:
             source_message_ids=batch.message_ids,
             source_observed_at=batch.observed_at,
             thread_id=batch.thread_id,
-            model_name=getattr(self.llm, "model", getattr(self.llm, "name", "")) if self.llm else "",
-            adjudication_model=self.extraction_model,
+            model_name=self.extraction_model or getattr(self.llm, "model", getattr(self.llm, "name", "")),
+            adjudication_model=self.reconciliation_model,
         )
         self._lat("reconcile", (time.perf_counter() - t0) * 1000)
         return plan
 
     def commit(self, batch: ProposalBatch, plan: Plan, now: Optional[datetime] = None) -> WriteReport:
         """Stage 4: guarded transactional mutation, one transaction per operation."""
-        report = WriteReport(rejected=list(plan.rejected))
+        with self.user_lock(batch.user_id):
+            return self._commit(batch, plan, now)
+
+    def _commit(self, batch: ProposalBatch, plan: Plan, now: Optional[datetime]) -> WriteReport:
+        report = WriteReport(rejected=list(plan.rejected), error=plan.error)
         t0 = time.perf_counter()
         for op in plan.ops:
             try:
                 if op.op == OperationType.DELETE:
                     ok = self.repo.invalidate_memory(batch.user_id, op.target_id, op.expected_revision,  # type: ignore[arg-type]
-                                                     batch.message_ids[-1], batch.observed_at)
+                                                     batch.message_ids[-1], batch.observed_at, batch.thread_id)
                     if ok:
                         report.committed.append({"op": "INVALIDATE", "memory_id": op.target_id})
                     else:
@@ -238,7 +260,8 @@ class MemoryEngine:
         except LLMError:
             return WriteReport(error="provider_unavailable")
         if batch.skipped_reason:
-            return WriteReport(skipped_reason=batch.skipped_reason)
+            return WriteReport(skipped_reason=batch.skipped_reason,
+                               error="source_unavailable" if batch.skipped_reason == "source_unavailable" else None)
         report = self.commit(batch, self.plan(batch))
         ms = (time.perf_counter() - t0) * 1000
         report.timings_ms["total"] = round(ms, 1)
@@ -282,7 +305,7 @@ class MemoryEngine:
         happened meanwhile still win: the commit guard runs again on retry."""
         n = 0
         for job in self.repo.jobs_with_status("failed"):
-            if job["attempts"] >= max_attempts:
+            if job["attempts"] >= max_attempts or job["error"] == "source_unavailable":
                 continue
             if not self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",)):
                 continue
@@ -298,7 +321,7 @@ class MemoryEngine:
 
     def _start_worker(self) -> None:
         for job in self.repo.jobs_with_status("failed"):
-            if job["attempts"] < 3:
+            if job["attempts"] < 3 and job["error"] != "source_unavailable":
                 self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",))
         for job in self.repo.jobs_with_status("pending", "running"):
             if job["status"] == "running":  # crashed mid-flight: safe to retry (guards are idempotent)
@@ -317,7 +340,7 @@ class MemoryEngine:
                 try:
                     self._run_job(job_id)
                 except Exception:  # never kill the worker; failure is recorded
-                    log.exception("extraction job %s crashed", job_id)
+                    log.error("extraction job %s crashed", job_id)
                     self.repo.set_job_status(job_id, "failed", error="crash", only_if=("running",))
                     self.stats["jobs_failed"] += 1
                 finally:
@@ -340,7 +363,9 @@ class MemoryEngine:
 
     def delete_memories(self, user_id: str, memory_ids: list[str],
                         requested_at: Optional[datetime] = None) -> list[str]:
-        return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow())
+        with self.user_lock(user_id):
+            return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow())
 
     def delete_all(self, user_id: str, requested_at: Optional[datetime] = None) -> int:
-        return self.repo.forget_all(user_id, requested_at or utcnow())
+        with self.user_lock(user_id):
+            return self.repo.forget_all(user_id, requested_at or utcnow())

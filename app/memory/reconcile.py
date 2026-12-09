@@ -17,8 +17,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import numpy as np
-
 from app.llm.base import LLMError, LLMProvider
 from app.memory.contracts import MemoryCandidate, MemoryRecord, OperationType
 from app.memory.embeddings import Embedder
@@ -26,7 +24,15 @@ from app.memory.extraction import Proposal, adjudicate
 from app.memory.privacy import check_persistable
 from app.memory.text import is_grounded, normalize
 
-SEMANTIC_DUPLICATE = 0.93
+_ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response)(?: only)?\b|\bjust this once\b", re.I)
+_HYPOTHETICAL = re.compile(r"\bif I (?:were|won|could|moved|had|ever)\b|\b(?:pretend|imagine) (?:I|we)\b", re.I)
+_VISIT = re.compile(r"\b(?:visiting|visited|on vacation|on holiday|on a trip|passing through)\b", re.I)
+_HOME = re.compile(r"\b(?:residence|home.city|home town|hometown|lives in|resides in)\b", re.I)
+_CORRECTION = re.compile(
+    r"\b(?:no longer|used to|not|never|stop\w*|cancel\w*|quit|dropped|abandon\w*|"
+    r"gave up|ended|done with|off the table|off the cards|fell through|"
+    r"scrap\w*|finished|over|was called off|moved on)\b|n['’]t\b", re.I,
+)
 
 
 @dataclass
@@ -42,6 +48,7 @@ class PlannedOp:
 class Plan:
     ops: list[PlannedOp] = field(default_factory=list)
     rejected: list[dict] = field(default_factory=list)  # {"action", "reason"} only
+    error: str | None = None
 
     def reject(self, p: Proposal, reason: str) -> None:
         self.rejected.append({"action": p.action, "reason": reason})
@@ -52,7 +59,7 @@ def _resolve_alias(raw: Optional[str], alias_map: dict[str, MemoryRecord]) -> Op
     if not raw:
         return None
     t = raw.strip().strip("[]()").strip()
-    m = re.match(r"^[Ee](\d+)\b", t)
+    m = re.fullmatch(r"[Ee](\d+)", t)
     if m:
         return alias_map.get(f"E{m.group(1)}")
     by_key = [r for r in alias_map.values() if r.canonical_key == t.lower()]
@@ -62,10 +69,10 @@ def _resolve_alias(raw: Optional[str], alias_map: dict[str, MemoryRecord]) -> Op
 def _expiry(p: Proposal, now: datetime) -> tuple[Optional[datetime], Optional[str]]:
     if not p.valid_until:
         return (None, "one_time") if p.durability == "temporary" else (None, None)
-    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", p.valid_until)
-    if not m:
+    try:
+        exp = datetime.strptime(p.valid_until, "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)
+    except (ValueError, OverflowError):
         return None, "bad_valid_until"
-    exp = datetime(int(m[1]), int(m[2]), int(m[3]), tzinfo=timezone.utc) + timedelta(days=1)
     if exp <= now:
         return None, "already_expired"
     return exp, None
@@ -97,6 +104,14 @@ def plan_operations(
         if not is_grounded(p.evidence, user_texts):
             plan.reject(p, "ungrounded_evidence")
             continue
+        evidence_clause = next(
+            (clause for text in user_texts for clause in re.split(r"(?<=[.!?;])\s+", text)
+             if is_grounded(p.evidence, [clause])),
+            p.evidence,
+        )
+        if _HYPOTHETICAL.search(evidence_clause):
+            plan.reject(p, "hypothetical")
+            continue
         target: Optional[MemoryRecord] = None
         if p.action in ("update", "invalidate"):
             target = _resolve_alias(p.target, alias_map) or _resolve_alias(p.key, alias_map)
@@ -107,12 +122,15 @@ def plan_operations(
                 plan.reject(p, "duplicate_target")
                 continue
         if p.action == "invalidate":
+            if not _CORRECTION.search(evidence_clause) or p.sensitive:
+                plan.reject(p, "unconfirmed_invalidation")
+                continue
             claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
             plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
             continue
 
-        if p.action == "update" and target is not None and not p.key:
-            # Smaller models often omit the key on an update; the validated target defines the slot.
+        if target is not None:
+            # The target defines the slot. A model may omit or rename the key.
             p = p.model_copy(update={"key": target.canonical_key})
         if not p.key or not p.value.strip():
             plan.reject(p, "malformed")
@@ -121,6 +139,12 @@ def plan_operations(
         if exp_err:
             plan.reject(p, exp_err)
             continue
+        if _ONE_REPLY.search(evidence_clause):
+            plan.reject(p, "one_time")
+            continue
+        if _VISIT.search(evidence_clause) and _HOME.search(f"{p.key} {p.value}"):
+            plan.reject(p, "visit_is_not_residence")
+            continue
         decision = check_persistable([p.key, p.value, p.applies_when], p.sensitive)
         if not decision.allowed:
             plan.reject(p, decision.reason)
@@ -128,22 +152,20 @@ def plan_operations(
 
         key, value = p.key, p.value.strip()
         op = OperationType.UPDATE if target is not None else OperationType.ADD
-        vec = embedder.embed([value])[0]
-
         if op == OperationType.ADD:
-            # Semantic duplicate of anything existing -> no-op.
-            dup = next(
-                (r for r in all_records
-                 if normalize(r.value) == normalize(value)
-                 or (r.embedding and len(r.embedding) == len(vec)
-                     and float(np.dot(vec, np.asarray(r.embedding))) >= SEMANTIC_DUPLICATE)),
-                None,
-            )
-            if dup is not None:
+            # Similar wording can describe opposite states. Only identical normalized
+            # statements are duplicates here. Repeated paraphrases are handled by slot.
+            clash = by_key.get(key)
+            if clash and clash.memory_id == "pending":
+                plan.reject(p, "duplicate_slot_in_turn")
+                continue
+            if any(normalize(r.value) == normalize(value) and r.expires_at == expires_at
+                   for r in by_key.values() if r.expires_at is None or r.expires_at > now):
                 plan.reject(p, "semantic_duplicate")
                 continue
-            clash = by_key.get(key)
-            if clash is not None:
+            if clash is not None and clash.expires_at is not None and clash.expires_at <= now:
+                target, op = clash, OperationType.UPDATE
+            elif clash is not None:
                 if llm is None:
                     plan.reject(p, "unresolved_slot_conflict")
                     continue
@@ -151,7 +173,9 @@ def plan_operations(
                     adj = adjudicate(llm, key=key, old=clash.value, new=value, model=adjudication_model)
                 except LLMError:
                     plan.reject(p, "unresolved_slot_conflict:provider_error")
-                    continue
+                    plan.error = "reconciliation_failed"
+                    plan.ops.clear()
+                    return plan
                 if adj.decision == "noop":
                     plan.reject(p, "adjudicated_noop")
                     continue
@@ -165,17 +189,28 @@ def plan_operations(
                         plan.reject(p, "duplicate_target")
                         continue
                     target, op, value = clash, OperationType.MERGE, merged
-                    vec = embedder.embed([value])[0]
                 else:
                     q = re.sub(r"[^a-z0-9]+", "_", (adj.qualifier or "alt").lower()).strip("_") or "alt"
-                    key = f"{key}.{q}"[:80]
+                    base = key[:55].rstrip("._")
+                    q = q[:16]
+                    key = f"{base}.{q}"
                     n = 2
                     while key in by_key:
-                        key = f"{key.rsplit('.', 1)[0]}.{q}{n}"
+                        key = f"{base}.{q}{n}"
                         n += 1
+                    d2 = check_persistable([key], p.sensitive)
+                    if not d2.allowed:
+                        plan.reject(p, d2.reason)
+                        continue
 
         applies = p.applies_when.strip()
-        aux_vec = embedder.embed([applies])[0].tolist() if applies and applies.lower() != "always" else None
+        has_scope = bool(applies and applies.lower() != "always")
+        vectors = embedder.embed([value, applies] if has_scope else [value])
+        vec = vectors[0]
+        aux_vec = vectors[1].tolist() if has_scope else None
+        if target is not None and target.memory_id in claimed_targets:
+            plan.reject(p, "duplicate_target")
+            continue
         cand = MemoryCandidate(
             canonical_key=key,
             value=value,
@@ -201,7 +236,7 @@ def plan_operations(
         else:
             by_key[key] = MemoryRecord(  # reserve the slot within this batch
                 memory_id="pending", user_id="", canonical_key=key, value=value,
-                created_at=now, updated_at=now, embedding=vec.tolist(),
+                created_at=now, updated_at=now, expires_at=expires_at, embedding=vec.tolist(),
             )
             plan.ops.append(PlannedOp(op, cand, None, None, p.action))
     return plan
