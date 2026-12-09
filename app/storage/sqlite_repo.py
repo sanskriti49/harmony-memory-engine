@@ -166,7 +166,6 @@ class SQLiteMemoryRepository:
         try:
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA secure_delete = ON;")
-            conn.execute("PRAGMA journal_mode = WAL;")
             yield conn
         finally:
             conn.close()
@@ -184,6 +183,8 @@ class SQLiteMemoryRepository:
                 raise
 
     def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL;")
         with self.transaction() as conn:
             conn.execute(
                 """

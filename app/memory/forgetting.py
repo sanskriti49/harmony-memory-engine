@@ -46,7 +46,7 @@ class _ResolverOut(BaseModel):
 
 _RESOLVER_PROMPT = """The user asked the assistant to forget something. Decide which stored memories the request refers to.
 - "specific": exactly one memory is meant.
-- "group": the request clearly covers several (e.g. "everything about my previous job").
+- "group": the request covers multiple closely tied memories (e.g. "everything about my previous job" or an active search plus task-specific material like a portfolio/resume shared for it). Preserve general unrelated background (e.g. years of career experience or home city) unless clearly within scope.
 - "ambiguous": it could mean different memories and you cannot tell which.
 - "none": no listed memory matches.
 Only use aliases from the list. Reply JSON {"scope": ..., "targets": ["F1", ...]}."""
@@ -104,15 +104,22 @@ def resolve(
 
     exact_phrase = re.sub(r"^(?:my|the|your|about|that)\s+", "", normalize(phrase))
     exact = [r for r in records if exact_phrase and
-             f" {exact_phrase} " in f" {normalize(r.canonical_key + ' ' + r.value)} "]
+             f" {exact_phrase} " in f" {normalize(r.canonical_key.replace('.', ' ').replace('_', ' ') + ' ' + r.value)} "]
     if exact and not group:
+        exact_ids = {r.memory_id for r in exact}
+        conv_ids = {r.source_conversation_id for r in exact if r.source_conversation_id}
+        conv_siblings = [
+            r for r in records
+            if r.memory_id not in exact_ids and r.source_conversation_id in conv_ids
+        ]
         related_roots = {r.canonical_key.removesuffix(".name") + "." for r in exact
                          if r.canonical_key.endswith(".name")}
         options = [r.memory_id for r in records if r in exact or
                    any(r.canonical_key.startswith(root) for root in related_roots)]
-        if len(options) == 1:
+        if len(options) == 1 and not conv_siblings:
             return ForgetResolution("targets", options, method="exact")
-        return ForgetResolution("ambiguous", options=options[:8], method="exact")
+        if not conv_siblings or llm is None:
+            return ForgetResolution("ambiguous", options=(options + [r.memory_id for r in conv_siblings])[:8], method="exact")
 
     all_scored = _score(engine, phrase, records)
     if llm is not None:
@@ -120,12 +127,32 @@ def resolve(
     else:
         llm_scored = []
     scored = [(s, r) for s, r in all_scored if s >= CANDIDATE_MIN][:8]
-    if not scored and not llm_scored:
+    if not scored and not llm_scored and not exact:
         return ForgetResolution("none", method="semantic")
 
-    if llm is not None and llm_scored:
+    if llm is not None and (llm_scored or exact):
+        # Include exact matches and sibling memories created in the same conversation
+        # so task-scoped items (e.g. portfolio intro shared for a job search) can be scoped accurately.
+        seen_ids = {r.memory_id for _, r in llm_scored}
+        for r in exact:
+            if len(llm_scored) >= 8:
+                break
+            if r.memory_id not in seen_ids:
+                llm_scored.insert(0, (CLEAR_WIN, r))
+                seen_ids.add(r.memory_id)
+        conv_ids = (
+            {r.source_conversation_id for r in exact if r.source_conversation_id}
+            | {r.source_conversation_id for s, r in llm_scored if s >= CANDIDATE_MIN and r.source_conversation_id}
+        )
+        if conv_ids:
+            for r in records:
+                if len(llm_scored) >= 8:
+                    break
+                if r.memory_id not in seen_ids and r.source_conversation_id in conv_ids:
+                    llm_scored.append((CANDIDATE_MIN_LLM, r))
+                    seen_ids.add(r.memory_id)
         aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(llm_scored)}
-        listing = "\n".join(f"{a}: {r.value}" for a, r in aliases.items())
+        listing = "\n".join(f"{a}: [{r.canonical_key}] {r.value}" for a, r in aliases.items())
         try:
             out = structured_call(
                 llm,

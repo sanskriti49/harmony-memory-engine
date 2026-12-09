@@ -30,7 +30,10 @@ _DOMAINS = {
     "temperature": r"weather|forecast|temperature|heatwave|celsius|fahrenheit|oven|preheat",
     "distance": r"km|kilomet(?:re|er)s?|miles?|distances?|how far|long run|runs?|running|pace|marathon|commute",
     "volume": r"cups?|millilit(?:re|er)s?|ml|lit(?:re|er)s?|fluid ounces?|tablespoons?|teaspoons?",
-    "food": r"recipes?|cook\w*|dinner|lunch|breakfast|meals?|food|eat(?:s|ing)?|diet|vegetarian|vegan|ingredients?|bak(?:e|ing)|restaurants?|snacks?",
+    "food": r"recipes?|cook\w*|dinner|lunch|breakfast|meals?|food|eat(?:s|ing)?|diet|vegetarian|vegan|ingredients?|bak(?:e|ing)|flour|sugar|dough|loaf|bread|cake|batter|yeast|butter|sourdough|restaurants?|snacks?",
+    "travel_local": r"near(?:by| me)?|around here|where i live|local|day trips?|commut\w*|neighborhood|from home|things to do|weekend getaways?",
+    "business": r"business\w*|shop|store|company|startup|cash[- ]?flow|revenue|profit|expenses?|repayments?|overhead|inventory|equipment|commercial|customers?|clients?|staff|employees?|opening hours|closing hours|door sign|signage|instagram|social media|marketing",
+    "writing": r"chapter\w*|manuscript|plot|character\w*|protagonist|antagonist|scene|draft\w*|editor|editing|revise|rewrite|publish\w*|dialogue|my (?:novel|book|story)|our (?:novel|book|story)",
 }
 _DOMAIN_RX = {k: re.compile(r"\b(?:" + v + r")\b", re.I) for k, v in _DOMAINS.items()}
 _UNIT = {
@@ -52,13 +55,13 @@ def domains(text: str) -> set[str]:
 
 
 def _applicability(record: MemoryRecord, query: str, tags: set[str]) -> tuple[bool, str]:
-    """Return whether a recognizable preference can apply and its matching intent."""
+    """Return whether a recognizable preference/context can apply and its matching intent."""
     key = re.sub(r"[._]", " ", record.canonical_key)
     value = record.value
     what = f"{key} {value}".lower()
     # Unqualified legacy slots also appear as facts, so recognize units in their statement.
-    unit_preference = re.search(r"\bunits?\b", key) or (
-        re.search(r"\b(?:prefers?|uses?|measures? in|thinks? in)\b", value, re.I)
+    unit_preference = re.search(r"\b(?:units?|measurement)\b", key) or (
+        re.search(r"\b(?:prefers?|uses?|thinks?\s+in|measures?\b.{0,30}\bin|dislikes?\s+using)\b", value, re.I)
         and any(re.search(pattern, value, re.I) for pattern in _UNIT.values())
     )
     if unit_preference:
@@ -81,6 +84,29 @@ def _applicability(record: MemoryRecord, query: str, tags: set[str]) -> tuple[bo
         return applies, "coding" if applies else ""
     if re.search(r"\b(?:vegetarian|vegan|dietary preference|pescatarian)\b", what):
         return "food" in tags, "food" if "food" in tags else ""
+    if (
+        (
+            re.search(r"\b(?:residence|home ?city|hometown)\b", key, re.I)
+            or re.search(r"\b(?:lives? in|resides? in|based in)\b", value, re.I)
+        )
+        and not re.search(r"\b(?:used to live|formerly|previously|visiting|visited|operates?)\b", value, re.I)
+    ):
+        if "travel_local" in tags:
+            return True, "travel_local"
+    if (
+        re.search(r"\b(?:business|shop|store|bakery|cafe|restaurant|company|profession business)\b", what)
+        and not re.search(r"\b(?:no longer|closed down|used to)\b", value, re.I)
+        and "business" in tags
+    ):
+        return True, "business"
+    if (
+        record.category in ("project", "goal", "fact", "other")
+        and re.search(r"\b(?:novel|book|story|manuscript|writing|screenplay)\b", what)
+    ):
+        if "writing" in tags:
+            return True, "writing"
+        if re.search(r"\b(?:recommend\w*|suggest)\b.*\b(?:novels?|books?|stories)\b|\bto read\b", query, re.I):
+            return False, ""
     return True, ""
 
 RELEVANCE_THRESHOLD = 0.40

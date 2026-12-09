@@ -22,7 +22,7 @@ from app.memory.contracts import MemoryCandidate, MemoryRecord, OperationType
 from app.memory.embeddings import Embedder
 from app.memory.extraction import Proposal, adjudicate
 from app.memory.privacy import check_persistable
-from app.memory.text import is_grounded, normalize
+from app.memory.text import content_stems, is_grounded, normalize
 
 _ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response)(?: only)?\b|\bjust this once\b", re.I)
 _HYPOTHETICAL = re.compile(r"\bif I (?:were|won|could|moved|had|ever)\b|\b(?:pretend|imagine) (?:I|we)\b", re.I)
@@ -35,6 +35,113 @@ _CORRECTION = re.compile(
     r"gave up|ended|done with|off the table|off the cards|fell through|"
     r"scrap\w*|finished|over|was called off|moved on)\b|n['’]t\b", re.I,
 )
+_SEARCH_REQUEST = re.compile(
+    r"\b(?:need|looking for|want|any|find|suggest)\s+(?:a\s+|some\s+|good\s+)?(?:recommendations?|suggestions?|ideas?|places?|options?|spots?|spaces?)\b",
+    re.I,
+)
+_SEARCH_VALUE = re.compile(r"\b(?:is looking for|wants recommendations|needs recommendations|searching for)\b", re.I)
+
+_BOILERPLATE_STEMS = frozenset({
+    "accou", "actua", "alway", "build", "chang", "compl", "curre", "done", "enjoy",
+    "event", "fact", "finis", "goal", "last", "learn", "like", "likes", "live",
+    "lives", "longe", "month", "move", "moved", "never", "new", "now", "other",
+    "owner", "prefe", "proje", "reall", "resid", "shipp", "start", "statu",
+    "study", "switc", "today", "updat", "used", "user", "using", "week", "worki",
+    "year",
+})
+_UNIT_DIMS = {
+    "weight": re.compile(r"\b(?:weight|grams?|g|ounces?|pounds?|kg|kilograms?)\b", re.I),
+    "temperature": re.compile(r"\b(?:temp(?:erature)?|celsius|fahrenheit|kelvin)\b", re.I),
+    "distance": re.compile(r"\b(?:distance|kilomet(?:re|er)s?|km|miles?|yards?|met(?:er|re)s?)\b", re.I),
+    "volume": re.compile(r"\b(?:volume|cups?|lit(?:re|er)s?|millilit(?:re|er)s?|tablespoons?)\b", re.I),
+}
+_CODE_SCOPES = {
+    "dsa": re.compile(r"\b(?:dsa|algorithms?|data structures?|competitive programming|leetcode|coding interviews?)\b", re.I),
+    "ml": re.compile(r"\b(?:ml|machine learning|data science|neural networks?)\b", re.I),
+    "web": re.compile(r"\b(?:web|frontend|front.end|backend|back.end)\b", re.I),
+}
+
+
+def _entity_stems(text: str) -> set[str]:
+    return content_stems(text) - _BOILERPLATE_STEMS
+
+
+def _key_stems(key: str) -> set[str]:
+    return _entity_stems(re.sub(r"[._]", " ", key or ""))
+
+
+def _verify_mutation_target(
+    p: Proposal,
+    target: MemoryRecord,
+    evidence_clause: str,
+    alias_map: dict[str, MemoryRecord],
+    all_records: list[MemoryRecord],
+) -> Optional[str]:
+    """Verify a proposed update/invalidation actually matches the target entity/slot."""
+    # 1. Explicit key points to another existing record rather than target.
+    if p.key and p.key != target.canonical_key:
+        for rec in all_records:
+            if rec.memory_id != target.memory_id and rec.canonical_key == p.key:
+                return "inconsistent_target"
+        p_kstems = _key_stems(p.key)
+        t_kstems = _key_stems(target.canonical_key)
+        for other in alias_map.values():
+            if other.memory_id == target.memory_id:
+                continue
+            o_kstems = _key_stems(other.canonical_key)
+            if len(p_kstems & o_kstems) > len(p_kstems & t_kstems):
+                return "inconsistent_target"
+
+    # 2. Cross-dimension unit or coding-scope guard on updates.
+    if p.action == "update":
+        t_text = f"{target.canonical_key} {target.value}"
+        p_text = f"{p.value} {evidence_clause}"
+        t_dims = {d for d, rx in _UNIT_DIMS.items() if rx.search(t_text)}
+        p_dims = {d for d, rx in _UNIT_DIMS.items() if rx.search(p.value)}
+        if t_dims and p_dims and not (t_dims & p_dims):
+            return "inconsistent_target"
+
+        t_scopes = {s for s, rx in _CODE_SCOPES.items() if rx.search(t_text)}
+        p_scopes = {s for s, rx in _CODE_SCOPES.items() if rx.search(f"{p.key} {p_text}")}
+        if t_scopes and p_scopes and not (t_scopes & p_scopes):
+            return "inconsistent_target"
+
+    # 3. Sibling entity competition & ambiguity across aliased memories.
+    target_text = f"{target.canonical_key.replace('.', ' ').replace('_', ' ')} {target.value}"
+    target_stems = _entity_stems(target_text)
+    prop_text = f"{p.key.replace('.', ' ').replace('_', ' ')} {p.value if p.action == 'update' else ''} {evidence_clause}"
+    prop_stems = _entity_stems(prop_text)
+    ev_stems = _entity_stems(evidence_clause)
+    target_hits = len(prop_stems & target_stems)
+    ev_target_hits = len(ev_stems & target_stems)
+
+    for other in alias_map.values():
+        if other.memory_id == target.memory_id:
+            continue
+        other_text = f"{other.canonical_key.replace('.', ' ').replace('_', ' ')} {other.value}"
+        other_stems = _entity_stems(other_text)
+        other_hits = len(prop_stems & other_stems)
+        ev_other_hits = len(ev_stems & other_stems)
+        same_family = (
+            other.category == target.category
+            or other.canonical_key.split(".")[0] == target.canonical_key.split(".")[0]
+        )
+        if other_hits > target_hits and (same_family or target_hits == 0):
+            return "inconsistent_target"
+        if (
+            same_family
+            and ev_target_hits > 0
+            and ev_other_hits == ev_target_hits
+            and (target.category in ("project", "goal", "relationship", "event") or p.key != target.canonical_key)
+        ):
+            distinguishing = target_stems - other_stems
+            if distinguishing and not (distinguishing & prop_stems):
+                return "ambiguous_target"
+
+    if target.category in ("project", "goal", "relationship", "event") and ev_stems and target_hits == 0:
+        return "inconsistent_target"
+
+    return None
 
 
 @dataclass
@@ -125,6 +232,10 @@ def plan_operations(
             if target is None:
                 plan.reject(p, "unknown_target")
                 continue
+            target_err = _verify_mutation_target(p, target, evidence_clause, alias_map, all_records)
+            if target_err is not None:
+                plan.reject(p, target_err)
+                continue
             if target.memory_id in claimed_targets:
                 plan.reject(p, "duplicate_target")
                 continue
@@ -155,6 +266,12 @@ def plan_operations(
             continue
         if _ONE_REPLY.search(evidence_clause):
             plan.reject(p, "one_time")
+            continue
+        if _SEARCH_VALUE.search(p.value) or (
+            _SEARCH_REQUEST.search(p.evidence) and p.kind not in ("preference", "communication_preference")
+            and not re.search(r"\b(?:job|career|role|position|intern\w*|housing|apartment)\b", p.evidence, re.I)
+        ):
+            plan.reject(p, "one_time_search")
             continue
         if _VISIT.search(evidence_clause) and _HOME.search(f"{p.key} {p.value}"):
             plan.reject(p, "visit_is_not_residence")
