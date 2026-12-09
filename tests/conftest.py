@@ -12,10 +12,10 @@ from app.service import build_services
 
 
 def prop(action="add", key="k", value="v", evidence="", target=None, kind="fact",
-         applies_when="", sensitive=None, durability="persistent", valid_until=None):
+         applies_when="", sensitive=None, durability="persistent", valid_until=None, task_ref=""):
     return {"action": action, "key": key, "value": value, "evidence": evidence, "target": target,
             "kind": kind, "applies_when": applies_when, "sensitive": sensitive or [],
-            "durability": durability, "valid_until": valid_until}
+            "durability": durability, "valid_until": valid_until, "task_ref": task_ref}
 
 
 def extraction(*props):

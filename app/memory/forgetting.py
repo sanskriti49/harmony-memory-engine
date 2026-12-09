@@ -136,17 +136,27 @@ def resolve(
             {r.source_conversation_id for r in exact if r.source_conversation_id}
             | {r.source_conversation_id for s, r in llm_scored if s >= CANDIDATE_MIN and r.source_conversation_id}
         )
-        if conv_ids:
+        task_refs = (
+            {str(r.metadata.get("task_ref") or "") for r in exact if r.metadata.get("task_ref")}
+            | {str(r.metadata.get("task_ref") or "") for s, r in llm_scored
+               if s >= CANDIDATE_MIN and r.metadata.get("task_ref")}
+        )
+        if conv_ids or task_refs:
             for r in records:
                 if len(llm_scored) >= 8:
                     break
-                if r.memory_id not in seen_ids and r.source_conversation_id in conv_ids:
+                r_task = str(r.metadata.get("task_ref") or "")
+                if r.memory_id not in seen_ids and (
+                    (r.source_conversation_id and r.source_conversation_id in conv_ids)
+                    or (r_task and r_task in task_refs)
+                ):
                     llm_scored.append((CANDIDATE_MIN_LLM, r))
                     seen_ids.add(r.memory_id)
         aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(llm_scored)}
         listing = "\n".join(
             f"{a}: [{r.canonical_key}] {r.value}"
             + (f" (use: {r.metadata['applies_when']})" if r.metadata.get("applies_when") else "")
+            + (f" (task: {r.metadata['task_ref']})" if r.metadata.get("task_ref") else "")
             for a, r in aliases.items()
         )
         options = [r.memory_id for _, r in llm_scored]
@@ -170,16 +180,31 @@ def resolve(
             ):
                 return ForgetResolution("ambiguous", options=options[:8], method="llm")
 
-            # A weak sibling match supplies context, not independent evidence for
-            # deleting facts/defaults. Retain such records unless the request
-            # actually names them or they independently match the requested topic.
+            # Authorize group siblings via grounded link rather than conversation proximity alone:
+            # exact match, strong direct match (>= CANDIDATE_MIN), explicit task_ref linkage to an
+            # anchor target, or same-conversation slot/topic anchor with positive phrase overlap.
+            anchors = [
+                r for s, r in llm_scored
+                if r.memory_id in ids and (r.memory_id in exact_ids or (not exact_ids and s >= CANDIDATE_MIN))
+            ]
+            anchor_task_refs = (
+                {str(r.metadata.get("task_ref") or "") for r in anchors if r.metadata.get("task_ref")}
+                | {re.sub(r"[^a-z0-9_.]+", "_", r.canonical_key.split(".")[-1].lower()) for r in anchors}
+            ) - {""}
+            anchor_convs = {r.source_conversation_id for r in anchors if r.source_conversation_id}
             authorized = [
                 r.memory_id for score, r in llm_scored if r.memory_id in ids and (
                     r.memory_id in exact_ids
                     or (not exact_ids and score >= CANDIDATE_MIN)
-                    or (out.scope == "group" and overlap(
-                        phrase, f"{r.canonical_key} {r.value} {r.metadata.get('applies_when', '')}"
-                    ) >= 0.75)
+                    or (out.scope == "group" and (
+                        overlap(phrase, f"{r.canonical_key} {r.value} {r.metadata.get('applies_when', '')}") >= 0.75
+                        or (r.metadata.get("task_ref") and str(r.metadata["task_ref"]) in anchor_task_refs)
+                        or (
+                            r.source_conversation_id in anchor_convs
+                            and score >= CANDIDATE_MIN_LLM
+                            and overlap(phrase, f"{r.canonical_key.replace('.', ' ').replace('_', ' ')} {r.value}") > 0.0
+                        )
+                    ))
                 )
             ]
             if set(authorized) != ids:

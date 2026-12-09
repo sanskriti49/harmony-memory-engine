@@ -21,19 +21,28 @@ from app.storage.sqlite_repo import SQLiteMemoryRepository
 # Reply-local formatting requests and "use X instead of Y" are common explicit
 # overrides. The response prompt also gives the current request precedence.
 _REPLY_OVERRIDE = re.compile(
-    r"\b(?:for|in) (?:this|the next) (?:reply|answer|response)\b"
+    r"\b(?:for|in) (?:this(?:\s+next)?|the next) (?:reply|answer|response)\b"
     r"[^.!?;\n]{0,60}\b(?:use|write|answer|respond|format|give|summarize)\b"
     r"|\b(?:format|write|answer|respond)\s+(?:it\s+|this\s+)?(?:as|in|with)\b", re.I,
 )
-_REPLACE = re.compile(r"\b(?:instead of|rather than)\s+([^.!?;\n]{1,100})", re.I)
+_REPLACE = re.compile(r"\b(?:instead(?:\s+of)?|rather than|no)\s+([^.!?;\n]{1,100})", re.I)
 _PERSONAL_REFERENCE = re.compile(r"\b(?:my|our|mine|ours|i|we)\b", re.I)
 _PROJECT_KINDS = frozenset({"goal", "project"})
 _FORMAT = re.compile(r"\b(?:tables?|lists?|paragraphs?|bullets?|prose|headings?|markdown|json|plain text)\b", re.I)
+_STYLE_LEN = re.compile(
+    r"\b(?:two[- ]sentence|one[- ]sentence|short|brief|concise|crisp|detailed|long|"
+    r"bullets?|lists?|tables?|prose|paragraphs?|markdown|headings?|json|plain text|tips?)\b",
+    re.I,
+)
 
 RELEVANCE_THRESHOLD = 0.40
 CONTENT_FLOOR = 0.48
 SCOPE_THRESHOLD = 0.45
 SCOPE_FLOOR = 0.33
+DUAL_THRESHOLD = 0.40
+DUAL_SCOPE_FLOOR = 0.23
+DUAL_CONTENT_FLOOR = 0.25
+SIBLING_MARGIN = 0.03
 LEXICAL_WEIGHT = 0.15
 MAX_TOPICAL = 5
 MAX_STANDING = 3
@@ -103,11 +112,19 @@ def retrieve(
 
     sem_content = (np.stack(c_vecs) @ qv.T).max(axis=1).tolist()
     sem_scope = [0.0] * len(records)
+    sem_dual = [0.0] * len(records)
     aux_entries = [(pos, vector) for pos, vector in enumerate(a_vecs) if vector is not None]
     if aux_entries:
-        matrix = np.stack([vector for _, vector in aux_entries])
-        for (pos, _), score in zip(aux_entries, (matrix @ qv.T).max(axis=1).tolist()):
-            sem_scope[pos] = score
+        a_matrix = np.stack([vector for _, vector in aux_entries])
+        c_matrix = np.stack([c_vecs[pos] for pos, _ in aux_entries])
+        d_raw = a_matrix + c_matrix
+        d_norms = np.maximum(np.linalg.norm(d_raw, axis=1, keepdims=True), 1e-9)
+        d_matrix = d_raw / d_norms
+        scope_sims = (a_matrix @ qv.T).max(axis=1).tolist()
+        dual_sims = (d_matrix @ qv.T).max(axis=1).tolist()
+        for (pos, _), sc_sim, du_sim in zip(aux_entries, scope_sims, dual_sims):
+            sem_scope[pos] = sc_sim
+            sem_dual[pos] = du_sim
 
     q_stems = [content_stems(q) for q in queries]
     dimensions = query_dimensions(queries[-1])
@@ -119,7 +136,7 @@ def retrieve(
     replaced_stems = content_stems(replaced[1]) if replaced else set()
     scored: list[Selected] = []
     for pos, r in enumerate(records):
-        sem_c, sem_a = sem_content[pos], sem_scope[pos]
+        sem_c, sem_a, sem_d = sem_content[pos], sem_scope[pos], sem_dual[pos]
         v_stems = content_stems(r.value)
         k_stems = content_stems(key_phrase(r.canonical_key))
         lex = max((len(qs & v_stems) / len(qs) if qs else 0.0) for qs in q_stems)
@@ -128,6 +145,7 @@ def retrieve(
         scope_lex = max((len(qs & scope_stems) / len(qs) if qs else 0.0) for qs in q_stems)
         content_score = sem_c + LEXICAL_WEIGHT * lex
         scope_score = sem_a + LEXICAL_WEIGHT * scope_lex
+        dual_score = sem_d + LEXICAL_WEIGHT * max(lex, scope_lex)
         memory_dims = measurement_dimensions(r.canonical_key, r.value)
         explicit_conflict = any(not (requested_units[d] & v_stems) for d in memory_dims & requested_units.keys())
         preference = r.category in ("preference", "communication_preference") or bool(memory_dims)
@@ -135,7 +153,7 @@ def retrieve(
         if explicit_conflict or (preference and v_stems & replaced_stems):
             pass
         elif (reply_override and r.category == "communication_preference"
-              and (bool(v_stems & q_stems[0]) or (format_override and _FORMAT.search(r.value)))):
+              and (bool(v_stems & q_stems[0]) or (format_override and bool(_STYLE_LEN.search(r.value))))):
             pass
         elif is_standing(r):
             reasons.append("standing_communication_preference")
@@ -146,10 +164,12 @@ def retrieve(
         ):
             reasons.append("measurement_dimension")
         elif scope:
-            # Declared scopes are requirements. Content alone cannot bring a scoped
-            # preference into another task. Strong scope similarity needs no token overlap.
+            # Declared scopes are requirements. Content corroboration only assists when
+            # applies_when independently clears a safety floor above unrelated topic noise.
             if scope_score >= SCOPE_THRESHOLD and sem_a >= SCOPE_FLOOR:
                 reasons.append("applicability_match")
+            elif dual_score >= DUAL_THRESHOLD and sem_a >= DUAL_SCOPE_FLOOR and sem_c >= DUAL_CONTENT_FLOOR:
+                reasons.append("applicability_corroborated")
         elif content_score >= RELEVANCE_THRESHOLD and (sem_c >= CONTENT_FLOOR or lex >= 0.25):
             if r.category not in _PROJECT_KINDS and not r.canonical_key.startswith(("project.", "goal.")):
                 reasons.append("content_match")
@@ -157,17 +177,42 @@ def retrieve(
                 # Broad subject similarity alone rarely justifies mentioning the
                 # user's project. Look for ownership or a slot/entity reference.
                 reasons.append("content_match")
-        final = scope_score if scope else content_score
+        final = max(scope_score, dual_score) if scope else content_score
         scored.append(Selected(
             memory=r, score=final, reasons=reasons,
             scores={"semantic_content": round(sem_c, 3), "semantic_applies": round(sem_a, 3),
+                    "semantic_dual": round(sem_d, 3),
                     "lexical": round(lex, 3), "scope_lexical": round(scope_lex, 3), "final": round(final, 3)},
         ))
 
     standing = sorted((s for s in scored if "standing_communication_preference" in s.reasons),
                       key=lambda s: (s.score, s.memory.updated_at), reverse=True)[:MAX_STANDING]
-    topical = sorted((s for s in scored if s.reasons and not is_standing(s.memory)),
-                     key=lambda s: (s.score, s.memory.updated_at), reverse=True)
+    raw_topical = [s for s in scored if s.reasons and not is_standing(s.memory)]
+    # When multiple conditional preferences under one dotted family (e.g. a.b.*) pass
+    # threshold on the same turn, keep the sibling whose value best matches the query.
+    topical_dedup: list[Selected] = []
+    by_pref_family: dict[str, list[Selected]] = {}
+    for s in raw_topical:
+        parts = s.memory.canonical_key.split(".")
+        if len(parts) >= 3 and s.memory.category == "preference" and scope_text(s.memory.metadata.get("applies_when")):
+            by_pref_family.setdefault(f"{parts[0]}.{parts[1]}", []).append(s)
+        else:
+            topical_dedup.append(s)
+    for fam_items in by_pref_family.values():
+        if len(fam_items) == 1:
+            topical_dedup.extend(fam_items)
+        else:
+            fam_items.sort(
+                key=lambda s: (s.scores["semantic_content"] + LEXICAL_WEIGHT * s.scores["lexical"], s.score),
+                reverse=True,
+            )
+            best_c = fam_items[0].scores["semantic_content"] + LEXICAL_WEIGHT * fam_items[0].scores["lexical"]
+            topical_dedup.append(fam_items[0])
+            for other in fam_items[1:]:
+                other_c = other.scores["semantic_content"] + LEXICAL_WEIGHT * other.scores["lexical"]
+                if best_c - other_c < SIBLING_MARGIN:
+                    topical_dedup.append(other)
+    topical = sorted(topical_dedup, key=lambda s: (s.score, s.memory.updated_at), reverse=True)
 
     chosen: list[Selected] = []
     chosen_norms: set[str] = set()

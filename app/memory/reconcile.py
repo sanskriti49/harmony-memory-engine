@@ -408,7 +408,26 @@ def plan_operations(
         if _VISIT.search(evidence_clause) and _HOME.search(f"{p.key} {p.value}"):
             plan.reject(p, "visit_is_not_residence")
             continue
-        decision = check_persistable([p.key, p.value, applies], p.sensitive)
+        task_ref = re.sub(r"[^a-z0-9_.]+", "_", (p.task_ref or "").strip().lower()).strip("._")
+        if not task_ref and target is not None:
+            task_ref = str(target.metadata.get("task_ref") or "").strip()
+        if task_ref:
+            # Ground task_ref in user text or current/existing goal slots so ungrounded links cannot attach.
+            t_stems = _entity_stems(task_ref.replace("_", " ").replace(".", " "))
+            user_stems = _entity_stems(" ".join(user_texts))
+            slot_stems = {
+                s for r in all_records
+                if r.expires_at is None or r.expires_at > now
+                for s in (_key_stems(r.canonical_key) | _entity_stems(str(r.metadata.get("task_ref") or "")))
+            } | {
+                s for q in proposals for s in _key_stems(q.key)
+            }
+            if t_stems and not (t_stems & (user_stems | slot_stems)):
+                task_ref = ""
+        decision = check_persistable(
+            [p.key, p.value, applies, p.task_ref.replace("_", " ").replace(".", " "), task_ref],
+            p.sensitive,
+        )
         if not decision.allowed:
             plan.reject(p, decision.reason)
             continue
@@ -514,6 +533,7 @@ def plan_operations(
                 "applies_when": applies,
                 "scope_status": scope_status,
                 "durability": p.durability,
+                **({"task_ref": task_ref} if task_ref else {}),
                 "extraction_model": model_name,
                 "embedding_model": embedder.name,
             },
