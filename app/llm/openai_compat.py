@@ -66,16 +66,18 @@ class OpenAICompatibleProvider:
             }}
         elif json_mode:
             body["response_format"] = {"type": "json_object"}
+            if not any("json" in m["content"].lower() for m in messages):
+                body["messages"] = [{"role": "system", "content": "Output a valid JSON object."}, *messages]
         if self.name == "groq" and "gpt-oss" in body["model"]:
             # Reasoning models: keep hidden reasoning short to bound latency/cost.
             body["reasoning_effort"] = "low"
         if self.name == "groq" and body["model"].startswith("qwen/"):
             body["reasoning_effort"] = "none"
         if self.name == "gemini" and body["model"].startswith("gemini-3"):
-            body["reasoning_effort"] = "minimal"
+            body["reasoning_effort"] = "minimal" if body["model"] == "gemini-3.1-flash-lite" else "low"
         error = "provider_unavailable"
         for attempt in range(self.max_retries + 1):
-            reserved = self.budget.reserve(messages, max_tokens) if self.budget else None
+            reserved = self.budget.reserve(body["messages"], max_tokens, response_schema) if self.budget else None
             self.usage.record_attempt(purpose)
             t0 = time.perf_counter()
             try:
@@ -110,6 +112,17 @@ class OpenAICompatibleProvider:
                         self.usage.record_failure(purpose, "invalid_provider_response")
                         raise LLMInvalidOutputError(f"{purpose}: invalid or truncated provider response") from None
                 error = f"http_{resp.status_code}"
+                if resp.status_code in (400, 422) and json_mode:
+                    try:
+                        code = (resp.json().get("error") or {}).get("code")
+                    except (ValueError, AttributeError):
+                        code = None
+                    if code in ("json_validate_failed", "schema_validation_failed"):
+                        self.usage.record_failure(purpose, "provider_rejected_structured_output")
+                        raise LLMInvalidOutputError(f"{purpose}: provider rejected structured output")
+                if self.budget and resp.status_code in (400, 401, 402, 403, 404, 422):
+                    self.budget.stop(error)
+                    break
                 if resp.status_code == 429 and self.budget:
                     self.budget.stop("provider_quota_or_rate_limit")
                     break

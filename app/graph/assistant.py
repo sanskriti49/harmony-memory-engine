@@ -292,6 +292,12 @@ def commit_mutations(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     report = c.engine.commit(c.scratch["batch"], c.scratch["plan"], now=None)
     c.engine.repo.set_job_status(c.scratch["job_id"], "failed" if report.error else "done",
                                  error=report.error, only_if=("running",))
+    changed = {op["memory_id"] for op in report.committed}
+    if changed:
+        c.scratch["retrieved"] = [s for s in c.scratch.get("retrieved", []) if s.memory.memory_id not in changed]
+        if c.scratch.get("retrieval_trace"):
+            c.scratch["retrieval_trace"]["selected"] = [item for item in c.scratch["retrieval_trace"]["selected"]
+                                                        if item["memory_id"] not in changed]
     c.scratch["write"] = report
     return {}
 

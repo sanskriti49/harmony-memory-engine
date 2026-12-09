@@ -17,6 +17,7 @@ PROMPT = [{"role": "user", "content": "Return an empty memories list as JSON."}]
     ("groq", "openai/gpt-oss-20b", "/openai/v1/chat/completions", "max_completion_tokens"),
     ("groq", "qwen/qwen3.8-27b", "/openai/v1/chat/completions", "max_completion_tokens"),
     ("gemini", "gemini-3.1-flash-lite", "/v1beta/openai/chat/completions", "max_tokens"),
+    ("gemini", "gemini-3.8-flash", "/v1beta/openai/chat/completions", "max_tokens"),
     ("ollama", "qwen3:4b", "/v1/chat/completions", "max_tokens"),
     ("openai_compatible", "example", "/v1/chat/completions", "max_tokens"),
 ])
@@ -26,6 +27,8 @@ def test_provider_contract_without_network(provider, model, path, cap):
         assert req.url.path == path
         assert body["model"] == model
         assert body[cap] == 100
+        if model == "gemini-3.8-flash":
+            assert body["reasoning_effort"] == "low"
         assert body["response_format"]["type"] == ("json_schema" if provider == "gemini" else "json_object")
         return httpx.Response(200, json={
             "choices": [{"message": {"content": '{"memories":[]}'}, "finish_reason": "stop"}],
@@ -89,3 +92,23 @@ def test_budget_refuses_before_transmission():
 def test_real_inference_has_explicit_opt_in():
     with pytest.raises(ValueError, match="Inference is disabled"):
         build_llm(Settings(llm_provider="ollama", llm_model="qwen3:4b", llm_allow_inference=False))
+
+
+def test_json_request_adds_explicit_instruction_and_evaluation_stops_on_bad_request():
+    def handler(req):
+        body = json.loads(req.content)
+        assert body["response_format"]["type"] == "json_object"
+        assert any("json" in message["content"].lower() for message in body["messages"])
+        return httpx.Response(400, json={"error": {"message": "do not log this payload"}})
+
+    budget = RequestBudget(3, 2000, 1000)
+    llm = OpenAICompatibleProvider(base_url="https://example.invalid/v1", api_key="", model="m", name="groq",
+                                   budget=budget, transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(LLMUnavailableError, match="http_400"):
+            llm.complete([{"role": "user", "content": "List any memories."}],
+                         purpose="extraction", json_mode=True, max_tokens=100)
+        assert budget.stop_reason == "http_400"
+        assert budget.attempts == 1
+    finally:
+        llm.close()

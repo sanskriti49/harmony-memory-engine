@@ -54,6 +54,12 @@ def test_visit_and_one_reply_proposals_cannot_overwrite_or_persist(svc):
     assert [r.value for r in svc.engine.list_memories("reader")] == ["Lives in Bergen"]
 
 
+def test_quoted_first_person_statement_does_not_ground_a_user_fact(svc):
+    _say(svc, 'In the dialogue a character said, "I repair clocks."',
+         prop(key="job", value="Repairs clocks", evidence="I repair clocks"))
+    assert not svc.engine.list_memories("reader")
+
+
 def test_invalidation_is_guarded_after_opt_out(make_services):
     svc = make_services()
     _say(svc, "My goal is to qualify for the regatta.",

@@ -27,3 +27,34 @@ def test_api_end_to_end(make_services):
     finally:
         app.state.services = None
         svc.engine.shutdown()
+
+
+def test_opt_out_and_background_trace_contract(make_services):
+    svc = make_services(mode="background")
+    app.state.services = svc
+    try:
+        c = TestClient(app)
+        svc.llm.add("extraction", extraction(
+            prop(key="preference.tea", value="Drinks oolong", evidence="drink oolong"),
+        ))
+        chat = c.post("/chat", json={"user_id": "demo", "message": "I drink oolong"}).json()
+        tid = chat["thread_id"]
+        assert c.get("/config").json()["scripted"]
+        assert chat["message_id"]
+        assert c.post("/admin/flush").status_code == 200
+        trace = c.get(f"/users/demo/traces/{chat['trace_id']}").json()
+        assert trace["usage"]["response"]["calls"] == 1
+        assert trace["job"]["result"]["committed"][0]["op"] == "ADD"
+        route = f"/threads/{tid}/memory-opt-out"
+        assert c.post(route, json={"user_id": "another-user"}).status_code == 404
+        assert c.post(route, json={"user_id": "demo"}).json() == {
+            "thread_id": tid, "memory_enabled": False, "deleted_count": 1,
+        }
+        assert c.get("/users/demo/memories").json() == []
+        assert c.post("/chat", json={"user_id": "demo", "thread_id": tid,
+                                     "message": "Remember that I drink pu-erh."}).status_code == 200
+        c.post("/admin/flush")
+        assert not c.get("/users/demo/memories").json()
+    finally:
+        app.state.services = None
+        svc.close()

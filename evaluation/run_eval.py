@@ -207,6 +207,7 @@ def run_synthetic(args, db_dir: Path) -> dict:
                 w = (tr or {}).get("write") or {}
                 log.append({"say": step["say"], "status": res.status, "reply": res.reply,
                             "latency_ms": (tr or {}).get("latency_ms"), "response_ms": (tr or {}).get("response_provider_ms"),
+                            "usage": {**((tr or {}).get("usage") or {}), **(w.get("usage") or {})},
                             "committed": [c["op"] for c in w.get("committed", [])],
                             "rejected": [r["reason"] for r in w.get("rejected", [])], "error": w.get("error"),
                             "forget": (tr or {}).get("forget")})

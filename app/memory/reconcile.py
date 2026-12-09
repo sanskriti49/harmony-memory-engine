@@ -28,6 +28,8 @@ _ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response
 _HYPOTHETICAL = re.compile(r"\bif I (?:were|won|could|moved|had|ever)\b|\b(?:pretend|imagine) (?:I|we)\b", re.I)
 _VISIT = re.compile(r"\b(?:visiting|visited|on vacation|on holiday|on a trip|passing through)\b", re.I)
 _HOME = re.compile(r"\b(?:residence|home.city|home town|hometown|lives in|resides in)\b", re.I)
+_QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
+_ATTRIBUTION = re.compile(r"\b(?:said|quoted?|dialogue|character|fictional|script|pretend)\b", re.I)
 _CORRECTION = re.compile(
     r"\b(?:no longer|used to|not|never|stop\w*|cancel\w*|quit|dropped|abandon\w*|"
     r"gave up|ended|done with|off the table|off the cards|fell through|"
@@ -112,9 +114,14 @@ def plan_operations(
         if _HYPOTHETICAL.search(evidence_clause):
             plan.reject(p, "hypothetical")
             continue
+        if _ATTRIBUTION.search(evidence_clause) and any(
+            is_grounded(p.evidence, [span[0] or span[1]]) for span in _QUOTED.findall(evidence_clause)
+        ):
+            plan.reject(p, "quoted_evidence")
+            continue
         target: Optional[MemoryRecord] = None
         if p.action in ("update", "invalidate"):
-            target = _resolve_alias(p.target, alias_map) or _resolve_alias(p.key, alias_map)
+            target = _resolve_alias(p.target or p.key, alias_map)
             if target is None:
                 plan.reject(p, "unknown_target")
                 continue
@@ -131,11 +138,18 @@ def plan_operations(
 
         if target is not None:
             # The target defines the slot. A model may omit or rename the key.
-            p = p.model_copy(update={"key": target.canonical_key})
+            changes = {"key": target.canonical_key}
+            if "kind" not in p.model_fields_set:
+                changes["kind"] = target.category
+            if "applies_when" not in p.model_fields_set:
+                changes["applies_when"] = str(target.metadata.get("applies_when", ""))
+            p = p.model_copy(update=changes)
         if not p.key or not p.value.strip():
             plan.reject(p, "malformed")
             continue
         expires_at, exp_err = _expiry(p, now)
+        if target is not None and "durability" not in p.model_fields_set and "valid_until" not in p.model_fields_set:
+            expires_at = target.expires_at
         if exp_err:
             plan.reject(p, exp_err)
             continue
@@ -160,6 +174,7 @@ def plan_operations(
                 plan.reject(p, "duplicate_slot_in_turn")
                 continue
             if any(normalize(r.value) == normalize(value) and r.expires_at == expires_at
+                   and normalize(str(r.metadata.get("applies_when", ""))) == normalize(p.applies_when)
                    for r in by_key.values() if r.expires_at is None or r.expires_at > now):
                 plan.reject(p, "semantic_duplicate")
                 continue

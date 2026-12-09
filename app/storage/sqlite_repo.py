@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import struct
 import threading
 import uuid
 from collections import OrderedDict
@@ -137,6 +138,16 @@ def _from_iso(raw: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _encode_vector(values: list[float] | None) -> bytes | None:
+    return struct.pack(f"<{len(values)}d", *values) if values is not None else None
+
+
+def _decode_vector(raw: str | bytes | None) -> list[float] | None:
+    if isinstance(raw, bytes):
+        return list(struct.unpack(f"<{len(raw) // 8}d", raw))
+    return json.loads(raw) if raw is not None else None
+
+
 class SQLiteMemoryRepository:
     """SQLite-backed repository enforcing user isolation and optimistic concurrency."""
 
@@ -261,6 +272,19 @@ class SQLiteMemoryRepository:
                 for row in conn.execute("SELECT * FROM memories").fetchall():
                     if not self._persistable_record(self._row_to_record(row)):
                         conn.execute("DELETE FROM memories WHERE memory_id = ?", (row["memory_id"],))
+            if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                # SQLite supports BLOB values in the original TEXT-affinity columns.
+                # Pack existing vectors once so retrieval no longer reparses JSON on every read.
+                for row in conn.execute(
+                    """SELECT memory_id, embedding_json, aux_embedding_json FROM memories
+                       WHERE typeof(embedding_json) = 'text' OR typeof(aux_embedding_json) = 'text'"""
+                ).fetchall():
+                    conn.execute(
+                        "UPDATE memories SET embedding_json = ?, aux_embedding_json = ? WHERE memory_id = ?",
+                        (_encode_vector(_decode_vector(row["embedding_json"])),
+                         _encode_vector(_decode_vector(row["aux_embedding_json"])), row["memory_id"]),
+                    )
+                conn.execute("PRAGMA user_version = 1")
 
     @staticmethod
     def _persistable_record(record: MemoryRecord) -> bool:
@@ -277,17 +301,13 @@ class SQLiteMemoryRepository:
 
     @staticmethod
     def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
-        embedding = (
-            json.loads(row["embedding_json"])
-            if row["embedding_json"] is not None
-            else None
-        )
+        embedding = _decode_vector(row["embedding_json"])
         metadata = json.loads(row["metadata_json"]) if row["metadata_json"] else {}
         expires_at = _from_iso(row["expires_at"]) if row["expires_at"] else None
         keys = row.keys()
         aux = (
-            json.loads(row["aux_embedding_json"])
-            if "aux_embedding_json" in keys and row["aux_embedding_json"]
+            _decode_vector(row["aux_embedding_json"])
+            if "aux_embedding_json" in keys
             else None
         )
         observed = (
@@ -377,10 +397,10 @@ class SQLiteMemoryRepository:
                 ts,
                 ts,
                 _to_iso(candidate.expires_at) if candidate.expires_at else None,
-                json.dumps(candidate.embedding) if candidate.embedding is not None else None,
+                _encode_vector(candidate.embedding),
                 json.dumps(self._candidate_metadata(candidate)),
                 _to_iso_us(candidate.source_observed_at) if candidate.source_observed_at else None,
-                json.dumps(candidate.aux_embedding) if candidate.aux_embedding is not None else None,
+                _encode_vector(candidate.aux_embedding),
             ),
         )
 
@@ -512,7 +532,7 @@ class SQLiteMemoryRepository:
             new_emb = (
                 existing["embedding_json"]
                 if embedding is _UNSET
-                else (json.dumps(embedding) if embedding is not None else None)
+                else _encode_vector(embedding)
             )
             new_meta = (
                 existing["metadata_json"]
@@ -522,7 +542,7 @@ class SQLiteMemoryRepository:
             new_aux = (
                 existing["aux_embedding_json"]
                 if aux_embedding is _UNSET
-                else (json.dumps(aux_embedding) if aux_embedding is not None else None)
+                else _encode_vector(aux_embedding)
             )
             new_observed = (
                 existing["source_observed_at"]

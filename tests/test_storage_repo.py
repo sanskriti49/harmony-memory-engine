@@ -15,6 +15,24 @@ def _cand(key: str = "diet.preference", value: str = "vegetarian", **kwargs) -> 
     return MemoryCandidate(canonical_key=key, value=value, **kwargs)
 
 
+def test_legacy_json_embeddings_migrate_without_changing_memory_revision(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "vectors.db"
+    repo = SQLiteMemoryRepository(path)
+    r = repo.create_memory("u", _cand(embedding=[0.1, 0.2], aux_embedding=[0.3, 0.4]))
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA user_version = 0")
+        conn.execute("UPDATE memories SET embedding_json = '[0.1, 0.2]', aux_embedding_json = '[0.3, 0.4]'")
+    reopened = SQLiteMemoryRepository(path)
+    migrated = reopened.get_by_id("u", r.memory_id)
+    assert migrated.embedding == [0.1, 0.2]
+    assert migrated.aux_embedding == [0.3, 0.4]
+    assert migrated.revision == r.revision
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT typeof(embedding_json) FROM memories").fetchone() == ("blob",)
+
+
 def test_persistence_across_restarts(tmp_path: Path) -> None:
     db_file = tmp_path / "memory.db"
     repo1 = SQLiteMemoryRepository(db_file)
