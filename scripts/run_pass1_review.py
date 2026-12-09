@@ -68,9 +68,17 @@ HARD_STOPS = {
 }
 
 
-def _select_model(local: Settings, budget: RequestBudget, timeout_s: float) -> tuple[str | None, float, float, list[dict]]:
+def _select_model(
+    local: Settings,
+    budget: RequestBudget,
+    timeout_s: float,
+    prefer_model: str | None = None,
+) -> tuple[str | None, float, float, list[dict]]:
+    candidates = list(CANDIDATES)
+    if prefer_model:
+        candidates.sort(key=lambda item: (0 if item[0] == prefer_model else 1))
     probes: list[dict] = []
-    for model, in_rate, out_rate, rationale in CANDIDATES:
+    for model, in_rate, out_rate, rationale in candidates:
         if not budget.clear_candidate_stop():
             break
         budget.set_active_pricing(in_rate, out_rate)
@@ -138,6 +146,7 @@ def run_pass(
     extra_plan_path: Path | None = None,
     timeout_s: float = 90.0,
     only_ids: list[str] | None = None,
+    prefer_model: str | None = None,
 ) -> dict[str, Any]:
     if not authorize_inference:
         raise SystemExit("Refusing live inference without --authorize-inference.")
@@ -151,7 +160,7 @@ def run_pass(
         max_cost_usd=0.0465,
     )
     t_start = time.time()
-    model, in_rate, out_rate, probes = _select_model(local, budget, timeout_s)
+    model, in_rate, out_rate, probes = _select_model(local, budget, timeout_s, prefer_model=prefer_model)
     if model is None:
         return {
             "pass_label": pass_label,
@@ -481,6 +490,7 @@ def main() -> None:
     ap.add_argument("--extra-plan", type=Path, default=None)
     ap.add_argument("--timeout-s", type=float, default=90.0)
     ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--prefer-model", default=None)
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
     rep = run_pass(
@@ -489,6 +499,7 @@ def main() -> None:
         extra_plan_path=args.extra_plan,
         timeout_s=args.timeout_s,
         only_ids=args.only,
+        prefer_model=args.prefer_model,
     )
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     out = args.out or (ROOT / "evaluation" / "reports" / f"eval_live_{args.pass_label}_{ts}.json")

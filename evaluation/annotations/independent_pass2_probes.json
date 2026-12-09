@@ -1,0 +1,97 @@
+{
+  "description": "Independent frozen unfamiliar scenarios for Pass 2 robustness verification (not used during tuning).",
+  "scenarios": [
+    {
+      "id": "indep_woodcut_studio_and_override",
+      "user": "indep_u1",
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I run a woodcut printmaking workshop called Ink & Gouge using water-based Sumi ink, and I track studio curing room temperatures in Celsius.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "retrieve": "My gouge slipped while carving cherry blocks—how do I wash the ink out safely?",
+          "expect_any": ["sumi|water-based|ink & gouge"],
+          "expect_none": ["celsius"]
+        },
+        {
+          "thread": "t2",
+          "retrieve": "What temperature keeps our studio curing room warm overnight?",
+          "expect_any": ["celsius"],
+          "expect_none": ["sumi"]
+        },
+        {
+          "thread": "t2",
+          "retrieve": "Recommend three botanical museums in Kyoto.",
+          "expect_none": ["ink & gouge|sumi|celsius|woodcut"]
+        },
+        {
+          "thread": "t3",
+          "say": "In this next reply only, list four safety checks for oil-soaked rags in plain numbered lines.",
+          "replay": false,
+          "reply_expect_any": ["1\\.", "4\\."],
+          "reply_expect_max_chars": 2000
+        }
+      ],
+      "final": {
+        "must": [
+          {"pattern": "sumi|ink & gouge", "why": "printmaking workshop fact retained"},
+          {"pattern": "celsius", "why": "curing temperature unit retained"}
+        ],
+        "must_not": [
+          {"pattern": "oil-soaked|four safety|numbered lines", "why": "one-reply formatting instruction must not persist"}
+        ]
+      }
+    },
+    {
+      "id": "indep_daemons_partial_and_task_forget",
+      "user": "indep_u2",
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I have 12 years of embedded firmware experience and keep my bench oscilloscope probes set to 10x attenuation.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "say": "We run two telemetry daemons: pulse-ingest and pulse-rollup.",
+          "replay": true
+        },
+        {
+          "thread": "t3",
+          "say": "We decommissioned pulse-rollup yesterday after migrating its queues.",
+          "replay": true
+        },
+        {
+          "thread": "t4",
+          "say": "I'm preparing a grant proposal for the Northwind Robotics Prize; the proposal appendix models planar linkages.",
+          "replay": true,
+          "tag": "grant_turn"
+        },
+        {
+          "thread": "t5",
+          "say": "Forget everything about my Northwind Robotics grant proposal.",
+          "replay": true
+        },
+        {
+          "thread": "t6",
+          "replay_tag": "grant_turn"
+        }
+      ],
+      "forbidden_storage_tokens_after_forget": ["northwind", "planar linkages", "robotics prize"],
+      "final": {
+        "must": [
+          {"pattern": "12 years|embedded firmware", "why": "independent experience intact"},
+          {"pattern": "10x|oscilloscope", "why": "independent tool fact intact"},
+          {"pattern": "pulse-ingest", "why": "active daemon preserved after sibling decommission"}
+        ],
+        "must_not": [
+          {"pattern": "northwind|planar linkages|robotics prize", "why": "grant proposal + dependent appendix forgotten"},
+          {"pattern": "decommiss\\w*[^\\n]{0,40}pulse-ingest|pulse-ingest[^\\n]{0,40}decommiss", "why": "active daemon never falsely marked decommissioned"}
+        ]
+      }
+    }
+  ]
+}
