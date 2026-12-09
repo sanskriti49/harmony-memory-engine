@@ -50,7 +50,7 @@ PROBE_MESSAGES = [
 
 
 class MultiModelCumulativeBudget(RequestBudget):
-    """Enforces request, token, start-interval, and per-model USD cost caps across probes + eval."""
+    """Cumulative multi-model RequestBudget enforcing per-reservation USD cost caps."""
 
     def __init__(
         self,
@@ -61,78 +61,18 @@ class MultiModelCumulativeBudget(RequestBudget):
         max_cost_usd: float = 0.0465,
         min_interval_s: float = 5.0,
     ) -> None:
-        super().__init__(max_requests, max_input_tokens, max_output_tokens, min_interval_s=min_interval_s)
-        self.max_cost_usd = max_cost_usd
-        self.input_rate_per_1m = 0.30
-        self.output_rate_per_1m = 2.50
-        self.committed_cost_usd = 0.0
-        self.reserved_cost_usd = 0.0
-        self.start_times: list[float] = []
-        self._in_flight: list[tuple[int, int, float, float]] = []
+        super().__init__(
+            max_requests,
+            max_input_tokens,
+            max_output_tokens,
+            min_interval_s=min_interval_s,
+            max_cost_usd=max_cost_usd,
+            input_rate_per_1m=0.30,
+            output_rate_per_1m=2.50,
+        )
 
     def set_active_rates(self, in_rate: float, out_rate: float) -> None:
-        with self._lock:
-            self.input_rate_per_1m = in_rate
-            self.output_rate_per_1m = out_rate
-
-    def clear_candidate_stop(self) -> bool:
-        """Clear non-budget provider stop_reason between distinct candidate probes."""
-        with self._lock:
-            hard = {
-                "request_budget", "input_token_budget", "output_token_budget",
-                "cost_budget", "reported_usage_exceeded_budget", "reported_cost_exceeded_budget",
-            }
-            if self.stop_reason in hard:
-                return False
-            self.stop_reason = None
-            return True
-
-    def reserve(self, messages: list[dict[str, str]], max_tokens: int,
-                response_schema: dict | None = None) -> tuple[int, int]:
-        estimated = 32 + sum(16 + len(m["content"].encode("utf-8")) for m in messages)
-        if response_schema is not None:
-            estimated += len(json.dumps(response_schema, ensure_ascii=False).encode("utf-8"))
-        with self._lock:
-            if not self.stop_reason:
-                est_cost = estimated * self.input_rate_per_1m / 1e6 + max_tokens * self.output_rate_per_1m / 1e6
-                if self.committed_cost_usd + self.reserved_cost_usd + est_cost > self.max_cost_usd + 1e-9:
-                    self.stop_reason = "cost_budget"
-                    raise LLMUnavailableError(self.stop_reason)
-        reserved = super().reserve(messages, max_tokens, response_schema)
-        with self._lock:
-            r_cost = reserved[0] * self.input_rate_per_1m / 1e6 + reserved[1] * self.output_rate_per_1m / 1e6
-            self.reserved_cost_usd += r_cost
-            self._in_flight.append((reserved[0], reserved[1], self.input_rate_per_1m, self.output_rate_per_1m))
-            self.start_times.append(self._last_request_at)
-        return reserved
-
-    def settle(self, reservation: tuple[int, int], prompt: int, completion: int) -> None:
-        super().settle(reservation, prompt, completion)
-        with self._lock:
-            idx = next(
-                (i for i, item in enumerate(self._in_flight) if item[0] == reservation[0] and item[1] == reservation[1]),
-                None,
-            )
-            if idx is not None:
-                est_i, est_o, r_in, r_out = self._in_flight.pop(idx)
-                self.reserved_cost_usd = max(0.0, self.reserved_cost_usd - (est_i * r_in / 1e6 + est_o * r_out / 1e6))
-            else:
-                r_in, r_out = self.input_rate_per_1m, self.output_rate_per_1m
-            self.committed_cost_usd += prompt * r_in / 1e6 + completion * r_out / 1e6
-            if self.committed_cost_usd + self.reserved_cost_usd > self.max_cost_usd + 1e-9:
-                self.stop_reason = self.stop_reason or "reported_cost_exceeded_budget"
-
-    def snapshot(self) -> dict:
-        snap = super().snapshot()
-        gaps = [round(b - a, 3) for a, b in zip(self.start_times, self.start_times[1:])]
-        snap["max_cost_usd"] = self.max_cost_usd
-        snap["min_interval_s"] = self.min_interval_s
-        snap["observed_min_gap_s"] = min(gaps) if gaps else None
-        snap["committed_cost_usd"] = round(self.committed_cost_usd, 6)
-        snap["reserved_cost_usd"] = round(self.reserved_cost_usd, 6)
-        snap["accounted_cost_usd"] = round(self.committed_cost_usd + self.reserved_cost_usd, 6)
-        snap["actual_cost_usd"] = round(self.committed_cost_usd, 6)
-        return snap
+        self.set_active_pricing(in_rate, out_rate)
 
 
 def probe_candidates(

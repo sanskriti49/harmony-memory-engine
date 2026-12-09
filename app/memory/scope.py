@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import re
 
-from app.memory.text import content_stems
+from app.memory.privacy import check_persistable
+from app.memory.text import content_stems, normalize
 
 _ALWAYS = frozenset({"always", "all replies", "every reply"})
+_UNCONDITIONAL = re.compile(
+    r"^(?:always(?:\s+(?:useful|relevant|applicable))?|all\s+(?:replies|responses|conversations?|contexts?|topics?|queries?|questions?)"
+    r"|every\s+(?:reply|response|conversation|context|time)|any\s+(?:conversation|chat|context|topic|query|question)"
+    r"|general\s+(?:conversation|chat|context|queries?)|in\s+general|everything)\.?$",
+    re.I,
+)
 _SEPARATORS = re.compile(r"[._]+")
 _UNIT_SLOT = re.compile(r"\b(?:units?|measurements?)\b", re.I)
 _UNIT_ASSERTION = re.compile(r"\b(?:prefers?|measures?|weighs?|thinks? in|uses?)\b", re.I)
@@ -40,6 +47,39 @@ def key_phrase(key: str) -> str:
 
 def is_global_scope(raw: object) -> bool:
     return str(raw or "").strip().lower() in _ALWAYS
+
+
+def is_unconditional_scope(raw: object) -> bool:
+    text = re.sub(r"\s+", " ", str(raw or "").strip())
+    return bool(text) and (is_global_scope(text) or bool(_UNCONDITIONAL.fullmatch(text)))
+
+
+def validate_applies_when(
+    raw_scope: object,
+    *,
+    kind: str,
+    value: str,
+    evidence: str = "",
+) -> tuple[str, str]:
+    """Validate and normalize an applies_when declaration with privacy checks."""
+    text = re.sub(r"\s+", " ", str(raw_scope or "").strip())
+    if not text:
+        return "", "missing"
+    if len(text) > 240:
+        return "", "scope_too_long"
+    privacy = check_persistable([text])
+    if not privacy.allowed:
+        return "", privacy.reason
+    if kind == "communication_preference":
+        if is_unconditional_scope(text) and not is_global_scope(text):
+            return "always", "normalized_global"
+        return text, "explicit"
+    if is_unconditional_scope(text):
+        return "", "invalid_unconditional_scope"
+    norm_s = normalize(text)
+    if not content_stems(text) or norm_s in (normalize(value), normalize(evidence)):
+        return "", "degenerate_scope"
+    return text, "explicit"
 
 
 def scope_text(raw: object) -> str:

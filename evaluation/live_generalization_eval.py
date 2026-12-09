@@ -31,7 +31,7 @@ TARGETED_PATH = ROOT / "annotations" / "targeted_regression.json"
 
 
 class CostGuardedBudget(RequestBudget):
-    """RequestBudget enforcing explicit USD cost limits alongside token/request ceilings."""
+    """Exact-ID RequestBudget with USD defaults for bounded live evaluation."""
 
     def __init__(
         self,
@@ -44,54 +44,21 @@ class CostGuardedBudget(RequestBudget):
         input_rate_per_1m: float = 0.30,
         output_rate_per_1m: float = 2.50,
     ) -> None:
-        super().__init__(max_requests, max_input_tokens, max_output_tokens, min_interval_s=min_interval_s)
-        self.max_cost_usd = max_cost_usd
-        self.input_rate_per_1m = input_rate_per_1m
-        self.output_rate_per_1m = output_rate_per_1m
-        self.start_times: list[float] = []
+        super().__init__(
+            max_requests,
+            max_input_tokens,
+            max_output_tokens,
+            min_interval_s=min_interval_s,
+            max_cost_usd=max_cost_usd,
+            input_rate_per_1m=input_rate_per_1m,
+            output_rate_per_1m=output_rate_per_1m,
+        )
 
     def projected_cost_usd(self, input_tokens: int, output_tokens: int) -> float:
         return (
             input_tokens * self.input_rate_per_1m / 1_000_000.0
             + output_tokens * self.output_rate_per_1m / 1_000_000.0
         )
-
-    def reserve(self, messages: list[dict[str, str]], max_tokens: int,
-                response_schema: dict | None = None) -> tuple[int, int]:
-        estimated = 32 + sum(16 + len(m["content"].encode("utf-8")) for m in messages)
-        if response_schema is not None:
-            estimated += len(json.dumps(response_schema, ensure_ascii=False).encode("utf-8"))
-        with self._lock:
-            if not self.stop_reason:
-                projected = self.projected_cost_usd(
-                    self.input_tokens + estimated,
-                    self.output_tokens + max_tokens,
-                )
-                if projected > self.max_cost_usd + 1e-9:
-                    self.stop_reason = "cost_budget"
-                    raise LLMUnavailableError(self.stop_reason)
-        reserved = super().reserve(messages, max_tokens, response_schema)
-        with self._lock:
-            self.start_times.append(self._last_request_at)
-        return reserved
-
-    def settle(self, reservation: tuple[int, int], prompt: int, completion: int) -> None:
-        super().settle(reservation, prompt, completion)
-        with self._lock:
-            if self.projected_cost_usd(self.input_tokens, self.output_tokens) > self.max_cost_usd + 1e-9:
-                self.stop_reason = self.stop_reason or "reported_cost_exceeded_budget"
-
-    def snapshot(self) -> dict[str, Any]:
-        snap = super().snapshot()
-        gaps = [round(b - a, 3) for a, b in zip(self.start_times, self.start_times[1:])]
-        snap["max_cost_usd"] = self.max_cost_usd
-        snap["min_interval_s"] = self.min_interval_s
-        snap["observed_min_gap_s"] = min(gaps) if gaps else None
-        snap["accounted_cost_usd"] = round(self.projected_cost_usd(self.input_tokens, self.output_tokens), 6)
-        snap["actual_cost_usd"] = round(
-            self.projected_cost_usd(self.actual_input_tokens, self.actual_output_tokens), 6
-        )
-        return snap
 
 
 def _stage_token_summary(usage_snap: dict[str, Any], input_rate: float, output_rate: float) -> dict[str, Any]:
@@ -253,12 +220,17 @@ def run_live_evaluation(
     model: str | None = None,
     plan_path: Path = PLAN_PATH,
     out_dir: Path | None = None,
+    timeout_s: float = 60.0,
+    input_rate_per_1m: float | None = None,
+    output_rate_per_1m: float | None = None,
 ) -> dict[str, Any]:
     if not authorize_inference:
         raise SystemExit("Refusing live inference without --authorize-inference.")
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     limits = plan["limits"]
     target_model = model or plan["model"]
+    in_rate = limits["input_rate_per_1m"] if input_rate_per_1m is None else input_rate_per_1m
+    out_rate = limits["output_rate_per_1m"] if output_rate_per_1m is None else output_rate_per_1m
     local = Settings()
     budget = CostGuardedBudget(
         limits["max_requests"],
@@ -266,8 +238,8 @@ def run_live_evaluation(
         limits["max_output_tokens"],
         max_cost_usd=limits["max_cost_usd"],
         min_interval_s=limits["min_interval_s"],
-        input_rate_per_1m=limits["input_rate_per_1m"],
-        output_rate_per_1m=limits["output_rate_per_1m"],
+        input_rate_per_1m=in_rate,
+        output_rate_per_1m=out_rate,
     )
 
     scenarios: list[dict[str, Any]] = []
@@ -292,6 +264,7 @@ def run_live_evaluation(
             llm_allow_inference=True,
             llm_api_key=local.llm_api_key if local.llm_provider == plan["provider"] else "",
             extraction_mode="sync",
+            llm_timeout_s=timeout_s,
             llm_max_retries=limits["retries"],
             llm_validation_retries=limits["validation_retries"],
             llm_max_retry_wait_s=0.0,
@@ -480,7 +453,7 @@ def run_live_evaluation(
                 "run_at": datetime.now(timezone.utc).isoformat(),
                 "wall_s": round(time.time() - t_start, 1),
                 "budget": budget.snapshot(),
-                "token_summary": _stage_token_summary(usage_snap, limits["input_rate_per_1m"], limits["output_rate_per_1m"]),
+                "token_summary": _stage_token_summary(usage_snap, in_rate, out_rate),
                 "retrieval_summary": {
                     "positive_passed": sum(1 for c in retr_pos if c["passed"]),
                     "positive_total": len(retr_pos),
@@ -498,9 +471,18 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--authorize-inference", action="store_true")
     ap.add_argument("--model", default=None)
+    ap.add_argument("--timeout-s", type=float, default=60.0)
+    ap.add_argument("--input-rate", type=float, default=None)
+    ap.add_argument("--output-rate", type=float, default=None)
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
-    report = run_live_evaluation(authorize_inference=args.authorize_inference, model=args.model)
+    report = run_live_evaluation(
+        authorize_inference=args.authorize_inference,
+        model=args.model,
+        timeout_s=args.timeout_s,
+        input_rate_per_1m=args.input_rate,
+        output_rate_per_1m=args.output_rate,
+    )
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     out_json = args.out or (ROOT / "reports" / f"eval_live_generalization_{ts}.json")
     out_json.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

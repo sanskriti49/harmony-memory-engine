@@ -22,7 +22,9 @@ from app.memory.contracts import MemoryCandidate, MemoryRecord, OperationType
 from app.memory.embeddings import Embedder
 from app.memory.extraction import Proposal, adjudicate
 from app.memory.privacy import check_persistable, lexicon_categories
-from app.memory.scope import key_phrase, measurement_dimensions, scope_embedding_text, scope_text
+from app.memory.scope import (
+    key_phrase, measurement_dimensions, scope_embedding_text, scope_text, validate_applies_when,
+)
 from app.memory.text import content_stems, is_grounded, normalize, tokens
 
 _ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response)(?: only)?\b|\bjust this once\b", re.I)
@@ -31,10 +33,37 @@ _VISIT = re.compile(r"\b(?:visiting|visited|on vacation|on holiday|on a trip|pas
 _HOME = re.compile(r"\b(?:residence|home.city|home town|hometown|lives in|resides in)\b", re.I)
 _QUOTED = re.compile(r'"([^"\n]+)"|“([^”\n]+)”')
 _ATTRIBUTION = re.compile(r"\b(?:said|quoted?|dialogue|character|fictional|script|pretend)\b", re.I)
-_CORRECTION = re.compile(
-    r"\b(?:no longer|used to|stopped|cancelled|canceled|quit|dropped|abandoned|"
+_COMPLETION = re.compile(
+    r"\b(?:finished|completed|shipped|launched|delivered|wrapped up|published|graduated(?:\s+from)?)\b",
+    re.I,
+)
+_RETRACTION = re.compile(
+    r"\b(?:no longer|used to|cancelled|canceled|quit|dropped|abandoned|discontinued|"
     r"gave up|ended|done with|off the table|off the cards|fell through|"
-    r"scrap\w*|finished|over|was called off|moved on)\b", re.I,
+    r"scrap(?:ped|ping)?|was called off|withdrew(?:\s+from)?)\b"
+    r"|\bstopped\b(?!\s+(?:by|at|in|for|over|to\s+(?:visit|say|see|ask|get|grab|buy|pick))\b)",
+    re.I,
+)
+_NEGATED_LIFECYCLE = re.compile(
+    r"\b(?:not|never|didn['’]t|did not|haven['’]t|have not|hasn['’]t|has not|don['’]t|do not|"
+    r"won['’]t|will not|almost|nearly|barely|hardly)\s+(?:\w+\s+){0,2}"
+    r"(?:finished|completed|shipped|launched|delivered|wrapped up|published|graduated|"
+    r"cancelled|canceled|abandoned|gave up|quit|dropped|stopped|discontinued|ended|done with)\b",
+    re.I,
+)
+_REPLACEMENT_CUE = re.compile(
+    r"\b(?:instead(?:\s+of)?|rather than|switched to|moved to|replaced(?:\s+\w+)?\s+with|"
+    r"now\s+(?:use|using|prefer|live|reside))\b",
+    re.I,
+)
+_ONGOING_AUX = re.compile(
+    r"\b(is|are)\s+(?:currently\s+)?(building|developing|working on|writing|preparing(?:\s+for)?|"
+    r"designing|creating|implementing|planning|organizing|making|drafting)\b",
+    re.I,
+)
+_ONGOING_HEAD = re.compile(
+    r"^(Building|Developing|Working on|Writing|Preparing(?:\s+for)?|"
+    r"Designing|Creating|Implementing|Planning|Organizing|Making|Drafting)\b",
 )
 # A request to provide a result now is not evidence of an enduring goal.
 _IMMEDIATE_REQUEST = re.compile(
@@ -173,6 +202,92 @@ def _expiry(p: Proposal, now: datetime) -> tuple[Optional[datetime], Optional[st
     return exp, None
 
 
+def _resolve_validated_scope(
+    raw_scope: object,
+    *,
+    kind: str,
+    key: str,
+    value: str,
+    evidence_clause: str,
+    target: Optional[MemoryRecord],
+    all_records: list[MemoryRecord],
+    embedder: Embedder,
+    now: datetime,
+) -> tuple[str, str]:
+    """Validate applies_when consistency/privacy and preserve valid target scope on updates."""
+    valid_scope, status = validate_applies_when(raw_scope, kind=kind, value=value, evidence=evidence_clause)
+    if valid_scope and kind != "communication_preference":
+        own_stems = _key_stems(key) | _entity_stems(f"{value} {evidence_clause}")
+        sc_stems = _entity_stems(valid_scope)
+        if sc_stems and not (sc_stems & own_stems):
+            tid = target.memory_id if target else ""
+            clashes = any(
+                other.memory_id != tid
+                and (other.expires_at is None or other.expires_at > now)
+                and len(sc_stems & (
+                    _key_stems(other.canonical_key)
+                    | _entity_stems(f"{other.value} {scope_text(other.metadata.get('applies_when'))}")
+                )) >= 2
+                for other in all_records
+            )
+            if clashes:
+                vecs = embedder.embed([value, valid_scope])
+                if float(vecs[0] @ vecs[1]) < 0.20:
+                    valid_scope, status = "", "inconsistent_scope"
+    if target is not None and not valid_scope:
+        raw_old = target.metadata.get("applies_when", "")
+        old_valid, _ = validate_applies_when(
+            raw_old, kind=target.category or kind, value=target.value, evidence="",
+        )
+        if old_valid:
+            return old_valid, "preserved_on_update"
+    return valid_scope, status
+
+
+def _repair_completion_to_update(
+    target: MemoryRecord,
+    p: Proposal,
+    evidence_clause: str,
+) -> Optional[Proposal]:
+    """Repair a project/goal completion misclassified as invalidate into a grounded state update."""
+    m = _COMPLETION.search(evidence_clause)
+    if m is None:
+        return None
+    verb = m.group(0).lower().split()[0]
+    if verb in ("graduated",):
+        return None
+    old_val = target.value.strip()
+    new_val = ""
+    if _ONGOING_AUX.search(old_val):
+        def _rep_aux(match: re.Match) -> str:
+            gerund = match.group(2).lower()
+            if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
+                return verb
+            return f"{verb} {gerund}"
+        new_val = _ONGOING_AUX.sub(_rep_aux, old_val, count=1)
+    elif _ONGOING_HEAD.search(old_val):
+        def _rep_head(match: re.Match) -> str:
+            gerund = match.group(1).lower()
+            if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
+                return verb.capitalize()
+            return f"{verb.capitalize()} {gerund}"
+        new_val = _ONGOING_HEAD.sub(_rep_head, old_val, count=1)
+    elif p.value.strip() and _COMPLETION.search(p.value) and (
+        _entity_stems(p.value) & _entity_stems(target.value)
+    ) and not (_entity_stems(p.value) - _entity_stems(f"{target.value} {evidence_clause} {verb}")):
+        new_val = p.value.strip()
+
+    if not new_val or new_val == old_val:
+        return None
+    return p.model_copy(update={
+        "action": "update",
+        "key": target.canonical_key,
+        "value": new_val,
+        "kind": target.category,
+        "reason": "repaired_completion_update",
+    })
+
+
 def plan_operations(
     proposals: list[Proposal],
     *,
@@ -230,24 +345,54 @@ def plan_operations(
                 plan.reject(p, "duplicate_target")
                 continue
         if p.action == "invalidate":
-            if not _CORRECTION.search(evidence_clause) or p.sensitive:
+            if p.sensitive or _NEGATED_LIFECYCLE.search(evidence_clause):
                 plan.reject(p, "unconfirmed_invalidation")
                 continue
-            claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
-            plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
-            continue
+            is_completion = bool(_COMPLETION.search(evidence_clause))
+            is_retraction = bool(_RETRACTION.search(evidence_clause))
+            if is_retraction and not is_completion:
+                if _REPLACEMENT_CUE.search(evidence_clause):
+                    plan.reject(p, "replacement_requires_update")
+                    continue
+                claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
+                plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
+                continue
+            if is_completion:
+                is_temp = target.expires_at is not None or target.metadata.get("durability") == "temporary"  # type: ignore[union-attr]
+                if is_temp:
+                    claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
+                    plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
+                    continue
+                repaired = _repair_completion_to_update(target, p, evidence_clause)  # type: ignore[arg-type]
+                if repaired is None:
+                    plan.reject(p, "completion_requires_update")
+                    continue
+                p = repaired
+            else:
+                plan.reject(p, "unconfirmed_invalidation")
+                continue
 
         if target is not None:
             # The target defines the slot. A model may omit or rename the key.
-            changes = {"key": target.canonical_key}
-            if "kind" not in p.model_fields_set:
+            changes: dict = {"key": target.canonical_key}
+            if "kind" not in p.model_fields_set or not p.kind:
                 changes["kind"] = target.category
-            if "applies_when" not in p.model_fields_set:
-                changes["applies_when"] = str(target.metadata.get("applies_when", ""))
             p = p.model_copy(update=changes)
         if not p.key or not p.value.strip():
             plan.reject(p, "malformed")
             continue
+        applies, scope_status = _resolve_validated_scope(
+            p.applies_when,
+            kind=p.kind or "fact",
+            key=p.key,
+            value=p.value.strip(),
+            evidence_clause=evidence_clause,
+            target=target,
+            all_records=all_records,
+            embedder=embedder,
+            now=now,
+        )
+        p = p.model_copy(update={"applies_when": applies})
         expires_at, exp_err = _expiry(p, now)
         if target is not None and "durability" not in p.model_fields_set and "valid_until" not in p.model_fields_set:
             expires_at = target.expires_at
@@ -263,7 +408,7 @@ def plan_operations(
         if _VISIT.search(evidence_clause) and _HOME.search(f"{p.key} {p.value}"):
             plan.reject(p, "visit_is_not_residence")
             continue
-        decision = check_persistable([p.key, p.value, p.applies_when], p.sensitive)
+        decision = check_persistable([p.key, p.value, applies], p.sensitive)
         if not decision.allowed:
             plan.reject(p, decision.reason)
             continue
@@ -274,7 +419,7 @@ def plan_operations(
             continue
 
         key, value = p.key, p.value.strip()
-        signature = (normalize(value), expires_at, normalize(p.applies_when))
+        signature = (normalize(value), expires_at, normalize(applies))
         op = OperationType.UPDATE if target is not None else OperationType.ADD
         if op == OperationType.ADD:
             # Similar wording can describe opposite states. Only identical normalized
@@ -367,6 +512,7 @@ def plan_operations(
             aux_embedding=aux_vec,
             metadata={
                 "applies_when": applies,
+                "scope_status": scope_status,
                 "durability": p.durability,
                 "extraction_model": model_name,
                 "embedding_model": embedder.name,
@@ -375,7 +521,8 @@ def plan_operations(
         known_statements.add((normalize(value), expires_at, normalize(applies)))
         if target is not None:
             claimed_targets.add(target.memory_id)
-            plan.ops.append(PlannedOp(op, cand, target.memory_id, target.revision, p.action))
+            op_reason = p.reason if p.reason == "repaired_completion_update" else p.action
+            plan.ops.append(PlannedOp(op, cand, target.memory_id, target.revision, op_reason))
         else:
             by_key[key] = MemoryRecord(  # reserve the slot within this batch
                 memory_id="pending", user_id="", canonical_key=key, value=value,
