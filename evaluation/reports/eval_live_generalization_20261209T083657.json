@@ -1,0 +1,1133 @@
+{
+  "git_commit": "2b634c2ab8ea712bd6bcb1b15c7e50c20bb7c91c",
+  "git_dirty": false,
+  "provider": "gemini",
+  "model": "gemini-3.1-flash-lite",
+  "run_at": "2026-12-09T08:36:57.022274+00:00",
+  "wall_s": 204.2,
+  "budget": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "observed_min_gap_s": 5.0,
+    "attempts": 11,
+    "accounted_input_tokens": 7881,
+    "accounted_output_tokens": 2905,
+    "actual_input_tokens": 4179,
+    "actual_output_tokens": 1705,
+    "actual_thinking_tokens": 0,
+    "reserved_input_tokens": 3702,
+    "reserved_output_tokens": 1200,
+    "settled_calls": 10,
+    "unsettled_calls": 1,
+    "unknown_usage_calls": 0,
+    "failed_calls": 1,
+    "committed_cost_usd": 0.003602,
+    "settled_list_price_cost_usd": 0.003602,
+    "reserved_cost_usd": 0.002726,
+    "unsettled_cost_exposure_usd": 0.002726,
+    "accounted_cost_usd": 0.006328,
+    "total_accounted_exposure_usd": 0.006328,
+    "actual_cost_usd": 0.003602,
+    "confirmed_billing_usd": null,
+    "stop_reason": "provider_error",
+    "reservations": [
+      {
+        "reservation_id": "res_0001_7e512a85",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3649,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 418,
+        "actual_output_tokens": 254,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000485,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0002_4d46b044",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3777,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 449,
+        "actual_output_tokens": 136,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000316,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0003_6cfa215b",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3682,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 425,
+        "actual_output_tokens": 380,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000676,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0004_72bb1fc1",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3849,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 473,
+        "actual_output_tokens": 139,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000327,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0005_59aab64f",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3624,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 412,
+        "actual_output_tokens": 86,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000232,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0006_4f5e5b28",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3766,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 440,
+        "actual_output_tokens": 269,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000513,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0007_3285f50e",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3833,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 462,
+        "actual_output_tokens": 173,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000375,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0008_cc770a13",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 1413,
+        "reserved_output_tokens": 400,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 249,
+        "actual_output_tokens": 13,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 8.2e-05,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0009_0f8a80b5",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3622,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 413,
+        "actual_output_tokens": 84,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000229,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0010_be6f07db",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3720,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 438,
+        "actual_output_tokens": 171,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000366,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0011_371d4faf",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3702,
+        "reserved_output_tokens": 1200,
+        "state": "failed",
+        "error_code": "timeout",
+        "actual_input_tokens": 0,
+        "actual_output_tokens": 0,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.0,
+        "unsettled_cost_usd": 0.002726
+      }
+    ]
+  },
+  "token_summary": {
+    "by_stage": {
+      "extraction": {
+        "calls": 9,
+        "attempts": 10,
+        "failures": 1,
+        "unknown_usage_calls": 0,
+        "input_tokens": 3930,
+        "output_tokens_including_thinking": 1692,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 1692,
+        "cost_usd": 0.003521
+      },
+      "forget_resolve": {
+        "calls": 1,
+        "attempts": 1,
+        "failures": 0,
+        "unknown_usage_calls": 0,
+        "input_tokens": 249,
+        "output_tokens_including_thinking": 13,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 13,
+        "cost_usd": 8.2e-05
+      }
+    },
+    "totals": {
+      "completed_calls": 10,
+      "input_tokens": 4179,
+      "output_tokens_including_thinking": 1705,
+      "thinking_tokens": 0,
+      "non_thinking_output_tokens": 1705,
+      "cost_usd": 0.003602
+    },
+    "errors": {
+      "timeout": 1
+    },
+    "last_error_detail": "",
+    "latency_ms": {
+      "extraction": {
+        "p50": 3481.068499997491,
+        "p95": 36989.22380000295,
+        "p99": 36989.22380000295
+      },
+      "forget_resolve": {
+        "p50": 11358.027199996286,
+        "p95": 11358.027199996286,
+        "p99": 11358.027199996286
+      }
+    }
+  },
+  "retrieval_summary": {
+    "positive_passed": 0,
+    "positive_total": 0,
+    "negative_passed": 0,
+    "negative_total": 0
+  },
+  "global_storage_lexicon_hits": [],
+  "scenarios": [
+    {
+      "id": "multi_project_target_guard",
+      "group": "targeted_regression",
+      "user": "reg_u1",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": true,
+      "memories": [
+        "work.project: The user completed the billing portal project.",
+        "personal.project: The user is building a gardening tracker for their weekends."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "b75f2fd1-8273-4250-80d4-e92c9c0dd4c6",
+          "canonical_key": "work.project",
+          "value": "The user completed the billing portal project.",
+          "category": "project",
+          "revision": 2,
+          "applies_when": "discussing work projects",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_151e021835c3",
+          "metadata": {
+            "applies_when": "discussing work projects",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_151e021835c3:m0",
+              "t_7d184ea1d22b:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "2652c68b-fe94-46c4-b808-0db22ea75ce3",
+          "canonical_key": "personal.project",
+          "value": "The user is building a gardening tracker for their weekends.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "discussing personal projects or gardening",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_151e021835c3",
+          "metadata": {
+            "applies_when": "discussing personal projects or gardening",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_151e021835c3:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "level": "must",
+          "pattern": "gardening",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "personal.project: The user is building a gardening tracker for their weekends."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "billing",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "work.project: The user completed the billing portal project."
+          ]
+        },
+        {
+          "level": "must_not",
+          "pattern": "finished.{0,30}gardening",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "b75f2fd1-8273-4250-80d4-e92c9c0dd4c6",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "2652c68b-fe94-46c4-b808-0db22ea75ce3",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2537.8
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 418,
+                "output_tokens": 254,
+                "reasoning_tokens": 0,
+                "provider_ms": 2211.31
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "UPDATE",
+                "memory_id": "b75f2fd1-8273-4250-80d4-e92c9c0dd4c6",
+                "revision": 2
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4343.2
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 449,
+                "output_tokens": 136,
+                "reasoning_tokens": 0,
+                "provider_ms": 1928.14
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "contextual_retrieval_paraphrases",
+      "group": "targeted_regression",
+      "user": "reg_u2",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "writing.project: The user is writing a science fiction novel.",
+        "employment.business_name: The user owns and runs a small bookshop called Page Turner.",
+        "baking.measurement_preference: The user prefers measuring baking ingredients in grams rather than cups.",
+        "residence.city: The user lives in Porto."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "1a1a81a6-abe7-4e3b-9c82-d46db7bf2fd4",
+          "canonical_key": "writing.project",
+          "value": "The user is writing a science fiction novel.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "writing or editing chapters in the manuscript",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_a5eb2a693aea",
+          "metadata": {
+            "applies_when": "writing or editing chapters in the manuscript",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_a5eb2a693aea:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "ba99c5ba-f681-4ecf-b918-782ca8b00232",
+          "canonical_key": "employment.business_name",
+          "value": "The user owns and runs a small bookshop called Page Turner.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "discussing business or professional activities",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_79c7eafe90d8",
+          "metadata": {
+            "applies_when": "discussing business or professional activities",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_79c7eafe90d8:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "44ebdf14-21d7-4523-b30f-0ce909134935",
+          "canonical_key": "baking.measurement_preference",
+          "value": "The user prefers measuring baking ingredients in grams rather than cups.",
+          "category": "preference",
+          "revision": 1,
+          "applies_when": "providing recipes or cooking instructions",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_79c7eafe90d8",
+          "metadata": {
+            "applies_when": "providing recipes or cooking instructions",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_79c7eafe90d8:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "9456e2bd-0231-4637-8f9b-d3b611f56119",
+          "canonical_key": "residence.city",
+          "value": "The user lives in Porto.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "planning local outings or logistics in Porto",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_79c7eafe90d8",
+          "metadata": {
+            "applies_when": "planning local outings or logistics in Porto",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_79c7eafe90d8:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "expect_any",
+          "query": "Any good day trips from where I live?",
+          "pattern": "porto",
+          "passed": false,
+          "selected": []
+        },
+        {
+          "kind": "expect_any",
+          "query": "How much flour do I need for sourdough bread?",
+          "pattern": "gram",
+          "passed": false,
+          "selected": []
+        },
+        {
+          "kind": "expect_any",
+          "query": "Can you help with a cash-flow sheet for our shop equipment repayments?",
+          "pattern": "bookshop|page turner",
+          "passed": false,
+          "selected": []
+        },
+        {
+          "kind": "expect_any",
+          "query": "My editor wants me to rewrite chapter 2 dialogue.",
+          "pattern": "novel|sci-fi",
+          "passed": true,
+          "selected": [
+            "writing.project: The user is writing a science fiction novel."
+          ]
+        },
+        {
+          "kind": "expect_none",
+          "query": "Recommend a classic novel to read.",
+          "pattern": "porto|gram|bookshop|sci-fi",
+          "passed": true,
+          "selected": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "9456e2bd-0231-4637-8f9b-d3b611f56119",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "44ebdf14-21d7-4523-b30f-0ce909134935",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "ba99c5ba-f681-4ecf-b918-782ca8b00232",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 6546.3
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 425,
+                "output_tokens": 380,
+                "reasoning_tokens": 0,
+                "provider_ms": 3481.07
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "1a1a81a6-abe7-4e3b-9c82-d46db7bf2fd4",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 3624.3
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 473,
+                "output_tokens": 139,
+                "reasoning_tokens": 0,
+                "provider_ms": 2309.59
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "one_time_search_and_job_search_forgetting",
+      "group": "targeted_regression",
+      "user": "reg_u3",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "professional.portfolio.tagline: The user describes their work as building calm systems.",
+        "residence.city: The user resides in Hyderabad.",
+        "professional.experience.backend_engineering: The user has 7 years of experience in backend engineering."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "53934ac9-1766-4573-9412-c1fcbcb0e68f",
+          "canonical_key": "professional.portfolio.tagline",
+          "value": "The user describes their work as building calm systems.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "reviewing or drafting professional portfolio content",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_7bbdea965b19",
+          "metadata": {
+            "applies_when": "reviewing or drafting professional portfolio content",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_7bbdea965b19:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "bfafe22a-e1fe-4098-89e6-e96c920960cf",
+          "canonical_key": "residence.city",
+          "value": "The user resides in Hyderabad.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "finding local services or amenities",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_4707ca276d0b",
+          "metadata": {
+            "applies_when": "finding local services or amenities",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_4707ca276d0b:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "37a04ed5-af3e-4b53-8dfa-ddc22af09e84",
+          "canonical_key": "professional.experience.backend_engineering",
+          "value": "The user has 7 years of experience in backend engineering.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "career discussions or technical advice",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_a6b758c08c4e",
+          "metadata": {
+            "applies_when": "career discussions or technical advice",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_a6b758c08c4e:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "level": "must",
+          "pattern": "hyderabad",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "residence.city: The user resides in Hyderabad."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "7 years|backend",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "professional.experience.backend_engineering: The user has 7 years of experience in backend engineering."
+          ]
+        },
+        {
+          "level": "must_not",
+          "pattern": "coworking|madhapur",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "job search|staff engineer|portfolio",
+          "passed": false,
+          "why": "",
+          "evidence": [
+            "professional.portfolio.tagline: The user describes their work as building calm systems."
+          ]
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "37a04ed5-af3e-4b53-8dfa-ddc22af09e84",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 30116.7
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 412,
+                "output_tokens": 86,
+                "reasoning_tokens": 0,
+                "provider_ms": 27768.65
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "bfafe22a-e1fe-4098-89e6-e96c920960cf",
+                "revision": 1
+              }
+            ],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "one_time_search"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 37051.7
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 440,
+                "output_tokens": 269,
+                "reasoning_tokens": 0,
+                "provider_ms": 36989.22
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 2,
+          "thread": "t3",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [
+            {
+              "memory_id": "37a04ed5-af3e-4b53-8dfa-ddc22af09e84",
+              "revision": 1,
+              "reasons": [
+                "applicability_match"
+              ],
+              "scores": {
+                "semantic_content": 0.42,
+                "semantic_applies": 0.521,
+                "lexical": 0.083,
+                "scope_lexical": 0.083,
+                "final": 0.534
+              }
+            }
+          ],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "e9379fc9-ef1d-4aa0-925b-2553767fa760",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "53934ac9-1766-4573-9412-c1fcbcb0e68f",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 7881.0
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 462,
+                "output_tokens": 173,
+                "reasoning_tokens": 0,
+                "provider_ms": 7777.16
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 3,
+          "thread": "t4",
+          "route": "done",
+          "intent": "forget",
+          "retrieval_selected": [],
+          "write": null,
+          "forget": {
+            "deleted_ids": [
+              "e9379fc9-ef1d-4aa0-925b-2553767fa760"
+            ],
+            "requested": [
+              "e9379fc9-ef1d-4aa0-925b-2553767fa760"
+            ]
+          },
+          "forget_resolution": "llm",
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "affirmative_format_preference",
+      "group": "targeted_regression",
+      "user": "reg_u4",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "communication.format.preference: The user prefers information presented as bullet points for quick scanning."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "81ea6d29-e1c5-4d29-bd26-77fe139b65a6",
+          "canonical_key": "communication.format.preference",
+          "value": "The user prefers information presented as bullet points for quick scanning.",
+          "category": "communication_preference",
+          "revision": 1,
+          "applies_when": "always",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_3c9776a38792",
+          "metadata": {
+            "applies_when": "always",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_3c9776a38792:m1"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "level": "must",
+          "pattern": "bullet",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "communication.format.preference: The user prefers information presented as bullet points for quick scanning."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "vegetarian",
+          "passed": false,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "one_time_search"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 10457.4
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 413,
+                "output_tokens": 84,
+                "reasoning_tokens": 0,
+                "provider_ms": 10437.34
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "81ea6d29-e1c5-4d29-bd26-77fe139b65a6",
+                "revision": 1
+              }
+            ],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "ungrounded_evidence"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2140.1
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 438,
+                "output_tokens": 171,
+                "reasoning_tokens": 0,
+                "provider_ms": 2072.6
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "group": "generalization_live",
+      "user": "live_u1",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "memories": [],
+      "memory_records": [],
+      "checks": [],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [],
+            "rejected": [],
+            "error": "provider_unavailable",
+            "skipped_reason": null,
+            "timings_ms": {},
+            "usage": {}
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "group": "generalization_live",
+      "user": "live_u2",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "group": "generalization_live",
+      "user": "live_u3",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "group": "generalization_live",
+      "user": "live_u4",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "group": "generalization_live",
+      "user": "live_u5",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    }
+  ]
+}
