@@ -9,7 +9,7 @@ only as context: they can never establish user facts (grounding check).
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 
 from app.graph.assistant import Assistant
 from app.memory.contracts import RetrievalResult
@@ -24,10 +24,11 @@ def message_time(conv: ConversationRecord, idx: int) -> datetime:
 class GraphReplayEngine:
     """MemoryEngineProtocol adapter used by evaluation.harness.ReplayHarness."""
 
-    def __init__(self, assistant: Assistant) -> None:
+    def __init__(self, assistant: Assistant, stop: Callable[[], bool] | None = None) -> None:
         self.assistant = assistant
         self.engine = assistant.engine
         self.turn_results: list = []
+        self.stop = stop or (lambda: False)
 
     def retrieve(self, user_id: str, query: str, k: int = 5, now: Optional[datetime] = None) -> list[RetrievalResult]:
         return self.engine.retrieve(user_id, query, k=k, now=now)
@@ -36,6 +37,8 @@ class GraphReplayEngine:
         repo = self.engine.repo
         self.engine.ensure_thread(conv.user_id, conv.conversation_id, now=conv.started_at)
         for m in get_unprocessed_messages(repo, conv):
+            if self.stop():
+                break
             ts = message_time(conv, m.message_index)
             if m.role == "user":
                 res = self.assistant.run_turn(conv.user_id, conv.conversation_id, m.content,
@@ -44,5 +47,6 @@ class GraphReplayEngine:
             else:
                 self.engine.record_message(conv.user_id, conv.conversation_id, "assistant", m.content,
                                            observed_at=ts, message_id=m.source_message_id)
-            mark_conversation_processed(repo, conv, last_message_index=m.message_index)
+            if not self.stop():
+                mark_conversation_processed(repo, conv, last_message_index=m.message_index)
         self.engine.flush()

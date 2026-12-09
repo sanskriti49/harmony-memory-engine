@@ -18,15 +18,17 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import statistics
+import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from app.config import Settings
 from app.graph.replay import GraphReplayEngine
+from app.llm.budget import RequestBudget
 from app.memory.ingestion import parse_conversations_jsonl
 from app.memory.privacy import lexicon_categories
 from app.service import build_services
@@ -48,13 +50,19 @@ def _match(pattern: str, texts: list[str]) -> list[str]:
 
 
 def _services(args, db_dir: Path, name: str):
+    local = Settings()
     cfg = Settings(database_url=f"sqlite:///{db_dir / (name + '.db')}",
                    checkpoint_db_path=str(db_dir / (name + '.ckpt')),
                    llm_provider=args.provider, llm_model=args.model,
                    llm_extraction_model=args.extraction_model or "",
-                   extraction_mode="sync", llm_max_retries=8,
-                   llm_max_retry_wait_s=65.0)
-    return build_services(cfg)
+                   llm_response_model="", llm_reconciliation_model="",
+                   llm_allow_inference=args.authorize_inference, llm_base_url=args.base_url,
+                   llm_api_key=local.llm_api_key if local.llm_provider == args.provider else "",
+                   extraction_mode="sync", llm_max_retries=args.retries,
+                   llm_validation_retries=args.validation_retries, llm_max_retry_wait_s=0)
+    svc = build_services(cfg, budget=args.budget)
+    args.resources.callback(svc.close)
+    return svc
 
 
 def _usage(svc) -> dict:
@@ -101,11 +109,13 @@ def run_dataset(args, db_dir: Path) -> dict:
     svc = _services(args, db_dir, "dataset")
     ann = json.loads((ROOT / "annotations" / "dataset_expectations.json").read_text())
     retr_spec = {r["conversation_id"]: r for r in ann["retrieval"]}
-    convs = parse_conversations_jsonl(args.dataset).conversations
-    rep = GraphReplayEngine(svc.assistant)
+    convs = parse_conversations_jsonl(args.dataset, strict=True).conversations
+    rep = GraphReplayEngine(svc.assistant, stop=lambda: bool(args.budget.stop_reason))
     retrieval_results, per_conv, retr_lat = [], [], []
     t_start = time.time()
     for conv in convs:
+        if args.budget.stop_reason:
+            break
         first_user = next(m.content for m in conv.messages if m.role == "user")
         t0 = time.perf_counter()
         out = svc.engine.retrieve_with_trace(conv.user_id, first_user, now=conv.started_at)
@@ -127,7 +137,8 @@ def run_dataset(args, db_dir: Path) -> dict:
                           "error": w.get("error"), "forget": (tr or {}).get("forget")})
         per_conv.append({"conversation_id": conv.conversation_id, "user_id": conv.user_id,
                          "retrieved_before": sel, "turns": turns,
-                         "memories_after": _mem_texts(svc, conv.user_id, now=conv.started_at)})
+                         "memories_after": _mem_texts(svc, conv.user_id, now=conv.started_at + timedelta(
+                             seconds=len(conv.messages)))})
     end_now = convs[-1].started_at + timedelta(minutes=5)
     final = {}
     all_texts = []
@@ -141,22 +152,48 @@ def run_dataset(args, db_dir: Path) -> dict:
             "sensitive_leaks": leaks, "extraction_errors": errors,
             "retrieval_latency_ms": latency_percentiles(retr_lat), "usage": _usage(svc),
             "stage_latency_ms": {k: latency_percentiles(v) for k, v in svc.engine.stage_latency_ms.items()},
-            "wall_s": round(time.time() - t_start, 1)}
+            "conversations_completed": len(per_conv) - int(bool(args.budget.stop_reason)),
+            "conversations_total": len(convs), "wall_s": round(time.time() - t_start, 1)}
+
+
+def _match_distinct(expected: list[str], actual: list[str]) -> int:
+    """Count one-to-one matches so duplicates and over-merged records affect scores."""
+    assignments: dict[int, int] = {}
+
+    def assign(want: int, tried: set[int]) -> bool:
+        for idx, text in enumerate(actual):
+            if idx in tried or not re.search(expected[want], text, re.I):
+                continue
+            tried.add(idx)
+            if idx not in assignments or assign(assignments[idx], tried):
+                assignments[idx] = want
+                return True
+        return False
+
+    return sum(assign(i, set()) for i in range(len(expected)))
 
 
 def run_synthetic(args, db_dir: Path) -> dict:
-    svc = _services(args, db_dir, "synthetic")
-    spec = json.loads((ROOT / "annotations" / "synthetic_scenarios.json").read_text())
+    pilot = args.part == "pilot"
+    suite = "pilot" if pilot else "synthetic"
+    svc = _services(args, db_dir, suite)
+    spec_path = ROOT / "annotations" / ("pilot.json" if pilot else "synthetic_scenarios.json")
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
     base = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
     results = []
     clock = 0
     t_start = time.time()
     for sc in spec["scenarios"]:
+        if args.budget.stop_reason:
+            break
         if args.only and sc["id"] not in args.only:
             continue
         threads: dict[str, str] = {}
         checks, log = [], []
+        now = base + timedelta(minutes=clock)
         for step in sc["steps"]:
+            if args.budget.stop_reason:
+                break
             user = step.get("user", sc["user"])
             clock += 3
             now = base + timedelta(minutes=clock)
@@ -164,10 +201,12 @@ def run_synthetic(args, db_dir: Path) -> dict:
             if key not in threads:
                 threads[key] = svc.assistant.new_thread(user)
             if "say" in step:
-                res = svc.assistant.run_turn(user, threads[key], step["say"], observed_at=now, replay=True)
+                res = svc.assistant.run_turn(user, threads[key], step["say"], observed_at=now,
+                                              replay=not step.get("respond", False), guest=step.get("guest", False))
                 tr = svc.repo.get_trace(user, res.trace_id) if res.trace_id else {}
                 w = (tr or {}).get("write") or {}
                 log.append({"say": step["say"], "status": res.status, "reply": res.reply,
+                            "latency_ms": (tr or {}).get("latency_ms"), "response_ms": (tr or {}).get("response_provider_ms"),
                             "committed": [c["op"] for c in w.get("committed", [])],
                             "rejected": [r["reason"] for r in w.get("rejected", [])], "error": w.get("error"),
                             "forget": (tr or {}).get("forget")})
@@ -181,13 +220,17 @@ def run_synthetic(args, db_dir: Path) -> dict:
                 sel = [f"{s.memory.canonical_key}: {s.memory.value}" for s in out.selected]
                 for chk in _retrieval_check(sel, step.get("expect_any", []), step.get("expect_none", [])):
                     checks.append({"kind": "retrieval_" + chk["kind"], "query": step["retrieve"], **chk})
-        texts = _mem_texts(svc, sc["user"])
+        texts = _mem_texts(svc, sc["user"], now=now)
         fin = _final_checks(sc.get("final", {}), texts)
+        gold = sc.get("final", {}).get("must", [])
+        counts = {"matched": _match_distinct(gold, texts), "expected": len(gold), "stored": len(texts)} if pilot else None
         results.append({"id": sc["id"], "category": sc["category"], "memories": texts, "log": log,
-                        "step_checks": checks, "final_checks": fin,
+                        "step_checks": checks, "final_checks": fin, "counts": counts,
+                        "complete": not bool(args.budget.stop_reason),
                         "passed": all(c["passed"] for c in checks + fin if c.get("level", "must") in ("must", "must_not"))})
     leaks = [t for r in results for t in r["memories"] if SENSITIVE_PATTERNS.search(t)]
     return {"scenarios": results, "sensitive_leaks": leaks, "usage": _usage(svc),
+            "scenarios_planned": sum(1 for sc in spec["scenarios"] if not args.only or sc["id"] in args.only),
             "stage_latency_ms": {k: latency_percentiles(v) for k, v in svc.engine.stage_latency_ms.items()},
             "wall_s": round(time.time() - t_start, 1)}
 
@@ -205,8 +248,9 @@ def run_latency(args, db_dir: Path) -> dict:
                    llm_provider="mock", extraction_mode="background")
     llm = ScriptedLLM()
     svc = build_services(cfg, llm=llm, embedder=emb)
+    args.resources.callback(svc.close)
     svc.engine.shutdown()  # keep jobs queued: we measure the response path only
-    topics = ["running", "cooking", "travel", "coding", "music", "gardening", "finance-free budgeting", "chess",
+    topics = ["running", "cooking", "travel", "coding", "music", "gardening", "birdwatching", "chess",
               "photography", "languages", "cycling", "reading", "movies", "board games", "hiking", "baking",
               "woodworking", "yoga", "podcasts", "astronomy"]
     out = {"embedding_model_cold_load_ms": round(cold_load_ms, 1)}
@@ -233,7 +277,7 @@ def run_latency(args, db_dir: Path) -> dict:
         tid = svc.assistant.new_thread(user)
         for i, q in enumerate(queries[:40]):
             t = time.perf_counter()
-            svc.assistant.run_turn(user, tid, q + f" ({i})", replay=True)  # no response LLM; extraction queued
+            svc.assistant.run_turn(user, tid, q + f" ({i})")  # scripted reply; extraction queued
             turn_lat.append((time.perf_counter() - t) * 1000)
         out[f"chat_turn_memory_overhead_ms_n{n}"] = latency_percentiles(turn_lat)
         f_lat = []
@@ -244,12 +288,23 @@ def run_latency(args, db_dir: Path) -> dict:
             svc.assistant.run_turn(user, t2, "forget that", replay=True)
             f_lat.append((time.perf_counter() - t) * 1000)
         out[f"forget_that_turn_ms_n{n}"] = latency_percentiles(f_lat)
+    for job in svc.repo.jobs_with_status("pending"):
+        llm.add("extraction", {"memories": []})
+        svc.engine._run_job(job["job_id"])
+    out["scripted_extraction_pipeline_ms"] = {
+        k: latency_percentiles(v) for k, v in svc.engine.stage_latency_ms.items() if k != "retrieval"
+    }
     return out
 
 
 def _summarize(report: dict) -> str:
     L = [f"# Evaluation report", "", f"- provider: `{report['provider']}`  model: `{report['model']}`",
+         f"- Git commit: `{report['git_commit']}` (tracked changes: {report['git_dirty']})",
          f"- run at: {report['run_at']}", ""]
+    if report.get("budget"):
+        L += [f"- request and token budget: `{json.dumps(report['budget'])}`", ""]
+        if report["budget"]["stop_reason"]:
+            L += ["**Incomplete run. Scores below reflect partial processing.**", ""]
     if "dataset" in report:
         d = report["dataset"]
         checks = [c for u in d["final_state"].values() for c in u["checks"]]
@@ -276,14 +331,23 @@ def _summarize(report: dict) -> str:
         for u, v in d["final_state"].items():
             L.append(f"- **{u}**: " + "; ".join(v["memories"]))
         L.append("")
-    if "synthetic" in report:
-        s = report["synthetic"]
+    for suite in ("synthetic", "pilot"):
+        if suite not in report:
+            continue
+        s = report[suite]
         sc = s["scenarios"]
-        L += [f"## Synthetic scenarios ({len(sc)})", "",
-              f"- scenarios fully passing (hard checks): {sum(r['passed'] for r in sc)}/{len(sc)}",
+        completed = [r for r in sc if r["complete"]]
+        L += [f"## {suite.title()} scenarios", "",
+              f"- scenarios fully passing (hard checks): {sum(r['passed'] for r in completed)}/{s['scenarios_planned']}",
+              f"- completed: {len(completed)}/{s['scenarios_planned']}",
               f"- sensitive leaks: {len(s['sensitive_leaks'])}", "", "| scenario | category | pass |", "|---|---|---|"]
         for r in sc:
-            L.append(f"| {r['id']} | {r['category']} | {'yes' if r['passed'] else '**no**'} |")
+            status = ("yes" if r["passed"] else "**no**") if r["complete"] else "partial"
+            L.append(f"| {r['id']} | {r['category']} | {status} |")
+        if suite == "pilot":
+            counts = {k: sum(r["counts"][k] for r in completed) for k in ("matched", "stored", "expected")}
+            L += ["", f"- one-to-one final memory precision: {counts['matched']}/{counts['stored']}",
+                  f"- one-to-one final memory recall: {counts['matched']}/{counts['expected']}"]
         L += ["", "### Failed scenario checks", ""]
         for r in sc:
             for c in r["step_checks"] + r["final_checks"]:
@@ -291,7 +355,7 @@ def _summarize(report: dict) -> str:
                     L.append(f"- {r['id']}: {c.get('kind', c.get('level'))} `{c['pattern']}` "
                              f"{('selected=' + str(c.get('selected'))) if 'selected' in c else ('evidence=' + str(c.get('evidence')))} memories={r['memories']}")
         L.append("")
-    for part in ("dataset", "synthetic"):
+    for part in ("dataset", "synthetic", "pilot"):
         if part in report:
             u = report[part]["usage"]
             L += [f"## LLM usage ({part})", "", "```", json.dumps(u, indent=1), "```", "",
@@ -304,31 +368,59 @@ def _summarize(report: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--provider", default="groq")
-    ap.add_argument("--model", default="openai/gpt-oss-120b")
+    ap.add_argument("--provider", choices=["groq", "gemini", "ollama", "openai", "openai_compatible", "mock"])
+    ap.add_argument("--model")
+    ap.add_argument("--base-url", default="", help="Explicit endpoint override for openai_compatible")
     ap.add_argument("--extraction-model", default="")
-    ap.add_argument("--part", default="all", choices=["all", "dataset", "synthetic", "latency"])
+    ap.add_argument("--part", default="latency", choices=["all", "dataset", "synthetic", "pilot", "latency"])
     ap.add_argument("--dataset", default=str(ROOT.parent / "data" / "conversations.jsonl"))
     ap.add_argument("--only", nargs="*", default=None, help="synthetic scenario ids")
     ap.add_argument("--out", default=str(ROOT / "reports"))
+    ap.add_argument("--authorize-inference", action="store_true", help="Use only for a specifically approved run")
+    ap.add_argument("--max-requests", type=int)
+    ap.add_argument("--max-input-tokens", type=int)
+    ap.add_argument("--max-output-tokens", type=int)
+    ap.add_argument("--retries", type=int, choices=[0, 1, 2], default=0)
+    ap.add_argument("--validation-retries", type=int, choices=[0, 1], default=0)
+    ap.add_argument("--min-interval", type=float, default=0.0, help="Seconds between HTTP attempts")
     args = ap.parse_args()
-    if args.provider == "mock" and args.part != "latency":
-        raise SystemExit("Refusing to report a mocked provider as model evaluation; use pytest for mocks.")
-    report: dict[str, Any] = {"provider": args.provider, "model": args.model,
+    args.budget = None
+    if args.part != "latency":
+        if not args.authorize_inference or not args.provider or args.provider == "mock" or not args.model:
+            ap.error("real evaluations require an approved --authorize-inference, --provider and --model")
+        limits = (args.max_requests, args.max_input_tokens, args.max_output_tokens)
+        if not all(n is not None and n > 0 for n in limits):
+            ap.error("provide positive --max-requests, --max-input-tokens and --max-output-tokens")
+        if not 0 <= args.min_interval <= 60:
+            ap.error("--min-interval must be between 0 and 60 seconds")
+        if args.base_url and args.provider != "openai_compatible":
+            ap.error("--base-url requires --provider openai_compatible")
+        args.budget = RequestBudget(*limits, min_interval_s=args.min_interval)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT.parent, text=True).strip()
+    dirty = subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT.parent).returncode != 0
+    if args.budget and dirty:
+        ap.error("commit tracked changes before running a model evaluation")
+    report: dict[str, Any] = {"provider": args.provider if args.budget else "offline",
+                              "model": args.model if args.budget else "scripted latency control",
+                              "git_commit": sha, "git_dirty": dirty,
                               "run_at": datetime.now(timezone.utc).isoformat()}
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
+        args.resources = resources
         d = Path(tmp)
         if args.part in ("all", "dataset"):
             report["dataset"] = run_dataset(args, d)
-        if args.part in ("all", "synthetic"):
-            report["synthetic"] = run_synthetic(args, d)
+        if args.part in ("all", "synthetic", "pilot") and not args.budget.stop_reason:
+            report["pilot" if args.part == "pilot" else "synthetic"] = run_synthetic(args, d)
         if args.part in ("all", "latency"):
             report["latency"] = run_latency(args, d)
+    if args.budget:
+        report["budget"] = args.budget.snapshot()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-    (out / f"eval_{args.part}_{stamp}.json").write_text(json.dumps(report, indent=1, default=str))
-    (out / f"eval_{args.part}_{stamp}.md").write_text(_summarize(report))
+    prefix = f"eval_{args.part}_{stamp}"
+    (out / f"{prefix}.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    (out / f"{prefix}.md").write_text(_summarize(report), encoding="utf-8")
     print(_summarize(report))
 
 
