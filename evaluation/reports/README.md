@@ -1,5 +1,7 @@
 # Evaluation reports
 
+- [Generalization corrective pass](generalization_corrective_pass.md) includes the independent suites, A/B offline replay controls, isolated latency repeats and paid-cost projection. The provider reports below reflect their original revisions.
+
 Reports are preserved as generated. The first three runs below predate the corrective work and did not record exact Git SHAs.
 
 | file | model | code state | validity |

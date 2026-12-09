@@ -1,5 +1,18 @@
 # Harmony Memory Engine — Architecture Proposal
 
+## Current scope and policy
+
+The implementation on the generalization branch supersedes the original proposal below. See the [engineering report](../evaluation/reports/generalization_corrective_pass.md) for measured trade-offs.
+
+| Stage | Current behavior |
+|---|---|
+| Retrieve | Filter by owner, observation time and expiry in SQLite. Encode the query locally and compare batched content and scope vectors. Scoped notes must satisfy scope relevance. Standing response defaults and compatible measurement dimensions have explicit structural handling. |
+| Propose | Read fresh user-authored text, two bounded recent context items and up to 12 aliases. Propose self-contained facts with optional task applicability and expiry. In normal chat, background extraction keeps the provider off the synchronous memory path. |
+| Validate and commit | Check provenance, privacy, scope, mutation identity, conflicts, revision and watermarks. The SQLite boundary independently checks memory text and metadata. Binary vectors represent accepted text. Local databases created before v2 are screened on first open. |
+| Forget | Resolve named topics and referents using lexical, semantic and provenance candidates. Require an independent link for siblings, and clarify uncertain scope. Commit guarded row and vector removal together, retire older volatile history and cancel pending work. |
+
+The runtime durable policy excludes personal health, finances, religion, information about children, credentials and secrets. The system uses provider labels plus deterministic screening. These are partial safeguards across languages and paraphrases. Raw transcript text is held in process memory, while checkpoints, job records and traces store routing and audit data. Identity is caller-supplied in this local take-home API. Deploying the API would require authenticated identity and deployment controls.
+
 > **Status:** Phase 0 Architecture Proposal (Design Only — Not Yet Implemented)
 > **Constraint:** Designed for a 4–6 hour implementation window prioritizing correctness, privacy, low latency, and low cost.
 

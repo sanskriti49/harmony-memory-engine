@@ -1,5 +1,15 @@
 # Harmony backend handoff
 
+## Generalization branch handoff
+
+For the current branch, start with the [corrective engineering report](../evaluation/reports/generalization_corrective_pass.md). Earlier metrics and provider results below are historical. The [README](../README.md) has the offline commands.
+
+- Current retrieval uses declared scope embeddings and separate unscoped content checks. Legacy rows remain readable, and some unscoped records now need a fresh, appropriately scoped disclosure to reach the same positive retrieval coverage.
+- The v2 SQLite policy rescan discards rows that fail the current durable-memory policy. This applies to runtime SQLite on first open. Supplied JSONL, frozen annotations, earlier reports and tracked agent logs remain intact.
+- The production reply prompt prioritizes current user instructions. The offline tests verify recognized overrides at selection and prompt construction. Provider adherence awaits a bounded live run.
+- A named task deletion can include artifacts when their text or scope supports the connection. Shared provenance adds candidates. Unclear references and unsupported groups become clarification requests.
+- Run `python -m evaluation.generalization_offline --out "$env:TEMP/harmony-replay.json"` with cached MiniLM and offline flags for the no-learning control, same-candidate historical retrieval and scripted targeted replay. Run the existing latency benchmark separately from tests or browser work.
+
 FastAPI runs one LangGraph assistant, a background extraction worker, local MiniLM embeddings, and SQLite. The four required flows are learn, retrieve across conversations, update, and inspect/forget. `docs/architecture.md` records the original proposal.
 
 ## Reproduce locally
