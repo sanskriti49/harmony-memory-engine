@@ -1,8 +1,24 @@
 from pathlib import Path
+import importlib
+import sys
 
 from app.main import app
 from ui.client import BackendClient, UserSessionState
 from ui.offline_demo import create_offline_demo_backend
+
+
+def test_streamlit_entrypoint_does_not_shadow_app_package():
+    ui_dir = str(Path(__file__).resolve().parent.parent / "ui")
+    orig_path = list(sys.path)
+    try:
+        sys.path.insert(0, ui_dir)
+        mod = importlib.import_module("ui.streamlit_app")
+        importlib.reload(mod)
+        from app.config import Settings
+
+        assert Settings is not None
+    finally:
+        sys.path[:] = orig_path
 
 
 def test_user_switch_clears_session_state():

@@ -5,14 +5,23 @@ Supports:
 2. Live Backend Mode (HTTP calls to `uvicorn app.main:app`).
 
 Run:
-    .venv/Scripts/python.exe -m streamlit run ui/app.py
+    .venv/Scripts/python.exe -m streamlit run ui/streamlit_app.py
 """
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+# Ensure repository root precedes the `ui/` directory that Streamlit prepends to sys.path.
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+elif sys.path[0] != _ROOT:
+    sys.path.remove(_ROOT)
+    sys.path.insert(0, _ROOT)
 
 import httpx
 import streamlit as st
