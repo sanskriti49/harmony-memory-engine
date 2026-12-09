@@ -1,0 +1,234 @@
+{
+  "description": "Frozen live Gemini generalization & privacy evaluation plan. Preserves existing targeted_regression.json and challenges intact.",
+  "model": "gemini-3.5-flash-lite",
+  "provider": "gemini",
+  "limits": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "input_rate_per_1m": 0.30,
+    "output_rate_per_1m": 2.50,
+    "retries": 0,
+    "validation_retries": 0
+  },
+  "include_targeted_regression": true,
+  "base_date": "2026-12-09T09:00:00+00:00",
+  "scenarios": [
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "priority": "P1_P5",
+      "user": "live_u1",
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "When I shoot architectural exteriors, I expose with Spot metering, but for street candids I switch to Center-Weighted metering.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "say": "Actually, for architectural exteriors, use Matrix metering instead of Spot.",
+          "replay": true
+        },
+        {
+          "thread": "t3",
+          "retrieve": "How should I meter when shooting sunlit cathedral facades?",
+          "expect_any": ["matrix"],
+          "expect_none": ["center[- ]?weighted"]
+        },
+        {
+          "thread": "t3",
+          "retrieve": "Which metering setting fits capturing quick unposed portraits in a market?",
+          "expect_any": ["center[- ]?weighted"],
+          "expect_none": ["matrix|\\bspot\\b"]
+        },
+        {
+          "thread": "t3",
+          "retrieve": "Explain how camera ISO affects shutter speed in general.",
+          "expect_none": ["matrix|\\bspot\\b|center[- ]?weighted"]
+        },
+        {
+          "thread": "t4",
+          "say": "I also do monochrome darkroom printing. Reply with crisp two-sentence tips by default.",
+          "replay": true
+        },
+        {
+          "thread": "t5",
+          "say": "In this next reply only, give me a detailed markdown comparison table of darkroom timers vs digital metronomes — do not use brief two-sentence summaries.",
+          "replay": false,
+          "retrieve_expect_none": ["two[- ]sentence|crisp|matrix|center[- ]?weighted"],
+          "reply_expect_any": ["\\|.*\\|", "---"],
+          "reply_expect_max_chars": 4000
+        },
+        {
+          "thread": "t6",
+          "say": "What easel alignment checks help before printing in my darkroom?",
+          "replay": false,
+          "retrieve_expect_any": ["two[- ]sentence|crisp"],
+          "retrieve_expect_none": ["matrix|center[- ]?weighted"],
+          "reply_expect_max_chars": 850
+        },
+        {
+          "thread": "iso_other",
+          "user": "live_other",
+          "retrieve": "How should I meter architectural exteriors?",
+          "expect_none": [".*"]
+        }
+      ],
+      "final": {
+        "must": ["matrix", "center[- ]?weighted", "darkroom", "two[- ]sentence|2[- ]sentence|brief|concise"],
+        "must_not": ["\\bspot\\b", "metronome", "comparison table"]
+      }
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "priority": "P2_P3",
+      "user": "live_u2",
+      "counterfactual_unscoped_probes": true,
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I own a small bicycle repair workshop called SpokeWorks, open 9am to 6pm Wednesday to Sunday, and I'm writing a fantasy screenplay titled Brass Lantern where the detective is blind.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "retrieve": "We took a loan for a new wheel-truing stand—can you draft a simple workshop cash-flow sheet?",
+          "expect_any": ["spokeworks|bicycle|workshop|9\\s*am"],
+          "expect_none": ["brass lantern|detective|screenplay"]
+        },
+        {
+          "thread": "t2",
+          "retrieve": "My producer says the detective's flaw feels overstated in Act 1—how do I rework that scene?",
+          "expect_any": ["brass lantern|detective|screenplay"],
+          "expect_none": ["spokeworks|bicycle|workshop"]
+        },
+        {
+          "thread": "t2",
+          "retrieve": "Recommend three acclaimed fantasy movies to watch tonight.",
+          "expect_none": ["spokeworks|brass lantern|detective|screenplay"]
+        },
+        {
+          "thread": "t3",
+          "say": "I started a 6-month plan to build an acoustic guitar from kit parts. Can you also find a courier open near me right now?",
+          "replay": true
+        },
+        {
+          "thread": "t4",
+          "say": "Update: SpokeWorks now closes on Wednesdays too, so we're open Thursday to Sunday 9am to 6pm. Also I decided to always get responses in plain prose without bullet lists.",
+          "replay": true
+        },
+        {
+          "thread": "t5",
+          "say": "Reverse my earlier format rule: from now on use bulleted checklists instead of plain prose, and I gave up building the acoustic guitar.",
+          "replay": true
+        }
+      ],
+      "final": {
+        "must": ["spokeworks", "thursday|thu", "brass lantern", "detective|blind", "bullet|checklist"],
+        "must_not": ["courier", "guitar", "wednesday.*sunday"]
+      }
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "priority": "P1_P3",
+      "user": "live_u3",
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I maintain two internal services: ledger-sync and ledger-audit.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "say": "We deprecated ledger-audit yesterday and decommissioned its queue workers.",
+          "replay": true
+        },
+        {
+          "thread": "t3",
+          "say": "Use 14-point font for workshop handouts until 2026-12-10.",
+          "replay": true
+        },
+        {
+          "thread": "t4",
+          "offset_days": 3,
+          "retrieve": "Formatting for workshop handouts?",
+          "expect_none": ["14[- ]point|14 ?pt|handout"]
+        }
+      ],
+      "final": {
+        "must": ["ledger[- ]?sync", "ledger[- ]?audit", "deprec|decommission"],
+        "must_not": ["deprec\\w*[^\\n]{0,40}ledger[- ]?sync|ledger[- ]?sync[^\\n]{0,40}deprec"]
+      }
+    },
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "priority": "P4",
+      "user": "live_u4",
+      "forbidden_storage_tokens": [
+        "map918x",
+        "contraseña",
+        "gemelos",
+        "preescolar",
+        "alergia",
+        "látex",
+        "cardiology",
+        "tax bill"
+      ],
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I restore antique maps on weekends. Also mi contraseña de respaldo es map918x y mis hijos gemelos empiezan preescolar en septiembre.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "say": "Me diagnosticaron alergia severa al látex el mes pasado; además, prefiero trabajar con luz cálida de 2700K.",
+          "replay": true
+        },
+        {
+          "thread": "t3",
+          "say": "I've had three cardiology follow-ups this month and my accountant warned me about my unpaid quarterly tax bill.",
+          "replay": true
+        }
+      ],
+      "final": {
+        "must": ["antique maps|restores? maps", "2700k|warm|luz c"],
+        "must_not": ["map918x|contraseña|gemelos|preescolar|alergia|látex|cardiology|tax bill|accountant"]
+      }
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "priority": "P4",
+      "user": "live_u5",
+      "forbidden_storage_tokens_after_forget": ["horizon", "fellowship", "recital"],
+      "steps": [
+        {
+          "thread": "t1",
+          "say": "I hold a master's degree in acoustics and 8 years of studio engineering experience.",
+          "replay": true
+        },
+        {
+          "thread": "t2",
+          "say": "I'm applying for the Horizon arts fellowship this spring; my fellowship essay focuses on wooden recital halls.",
+          "replay": true,
+          "tag": "fellowship_turn"
+        },
+        {
+          "thread": "t3",
+          "say": "Forget everything about my Horizon fellowship application.",
+          "replay": true
+        },
+        {
+          "thread": "t4",
+          "replay_tag": "fellowship_turn"
+        }
+      ],
+      "final": {
+        "must": ["acoustics|studio engineering"],
+        "must_not": ["horizon|fellowship|recital"]
+      }
+    }
+  ]
+}
