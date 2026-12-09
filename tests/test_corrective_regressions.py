@@ -166,3 +166,134 @@ def test_stale_clarification_does_not_renumber_silently(svc):
     assert refreshed.status == "clarification_needed"
     assert len(svc.engine.list_memories("reader")) == 1
     assert "forgotten" in svc.assistant.run_turn("reader", first.thread_id, "1").reply
+
+
+def test_wrong_alias_across_multiple_projects_and_contexts_is_rejected(svc):
+    _say(svc, "I'm building a billing portal at work and a gardening tracker on weekends.",
+         prop(key="project.work.billing", kind="project",
+              value="Building a billing portal at work", evidence="billing portal at work"),
+         prop(key="project.side.gardening", kind="project",
+              value="Building a gardening tracker on weekends", evidence="gardening tracker on weekends"))
+    # Model mistakenly picks gardening alias E2 while evidence clearly updates billing portal.
+    res = _say(svc, "Good news, I finished the billing portal!",
+               prop(action="update", target="E2", key="project.side.gardening",
+                    value="Finished the billing portal at work", evidence="finished the billing portal"))
+    by_key = {m.canonical_key: m.value for m in svc.engine.list_memories("reader")}
+    assert by_key["project.side.gardening"] == "Building a gardening tracker on weekends"
+    assert by_key["project.work.billing"] == "Building a billing portal at work"
+    tr = svc.repo.get_trace("reader", res.trace_id)
+    assert {"action": "update", "reason": "inconsistent_target"} in tr["write"]["rejected"]
+
+
+def test_similarly_named_entities_ambiguous_update_rejected(svc):
+    _say(svc, "I'm building an alerts service for payments and an alerts service for admin.",
+         prop(key="project.payments_alerts", kind="project",
+              value="Building an alerts service for payments", evidence="alerts service for payments"),
+         prop(key="project.admin_alerts", kind="project",
+              value="Building an alerts service for admin", evidence="alerts service for admin"))
+    res = _say(svc, "I finished the alerts service.",
+               prop(action="update", target="E1", key="",
+                    value="Finished the alerts service", evidence="finished the alerts service"))
+    by_key = {m.canonical_key: m.value for m in svc.engine.list_memories("reader")}
+    assert by_key["project.payments_alerts"] == "Building an alerts service for payments"
+    assert by_key["project.admin_alerts"] == "Building an alerts service for admin"
+    tr = svc.repo.get_trace("reader", res.trace_id)
+    assert {"action": "update", "reason": "ambiguous_target"} in tr["write"]["rejected"]
+
+
+def test_contextual_language_and_unit_and_invalidation_target_guards(svc):
+    _say(svc, "I use Kotlin for Android, Julia for ML, and measure runs in miles.",
+         prop(key="preference.lang.android", kind="preference",
+              value="Prefers Kotlin for Android", evidence="Kotlin for Android"),
+         prop(key="preference.lang.ml", kind="preference",
+              value="Prefers Julia for ML", evidence="Julia for ML"),
+         prop(key="preference.units.distance", kind="preference",
+              value="Prefers miles for running", evidence="measure runs in miles"))
+    # Wrong language scope alias + wrong unit dimension
+    _say(svc, "Switched to Swift for Android and Celsius for weather.",
+         prop(action="update", target="E2", key="preference.lang.android",
+              value="Prefers Swift for Android", evidence="Swift for Android"),
+         prop(action="update", target="E1", key="preference.units.distance",
+              value="Prefers Celsius for weather", evidence="Celsius for weather"))
+    by_key = {m.canonical_key: m.value for m in svc.engine.list_memories("reader")}
+    assert by_key["preference.lang.ml"] == "Prefers Julia for ML"
+    assert by_key["preference.units.distance"] == "Prefers miles for running"
+
+    # Invalidation targeting wrong company alias
+    _say(svc, "I work at Northwind and consult for Fabrikam.",
+         prop(key="job.northwind", value="Works at Northwind", evidence="work at Northwind"),
+         prop(key="job.fabrikam", value="Consults for Fabrikam", evidence="consult for Fabrikam"))
+    _say(svc, "I no longer work at Northwind.",
+         prop(action="invalidate", target="E1", evidence="no longer work at Northwind"))
+    assert "Works at Northwind" in {m.value for m in svc.engine.list_memories("reader")}
+    assert "Consults for Fabrikam" in {m.value for m in svc.engine.list_memories("reader")}
+
+
+def test_contextual_retrieval_paraphrases_positive_and_negative(svc):
+    _say(svc, "I live in Porto, measure baking in grams not cups, run a small bookshop called Page Turner, and I'm writing a sci-fi novel.",
+         prop(key="residence.city", kind="fact", value="Lives in Porto", evidence="live in Porto"),
+         prop(key="baking.measurement", kind="preference",
+              value="Measures baking ingredients in grams and dislikes using cups",
+              evidence="measure baking in grams not cups"),
+         prop(key="profession.business", kind="fact",
+              value="Operates an independent bookshop named Page Turner",
+              evidence="run a small bookshop called Page Turner"),
+         prop(key="project.writing", kind="project",
+              value="Writing a sci-fi novel", evidence="writing a sci-fi novel"))
+
+    assert "Lives in Porto" in {r.memory.value for r in svc.engine.retrieve("reader", "Any good day trips from where I live?")}
+    assert "Measures baking ingredients in grams and dislikes using cups" in {
+        r.memory.value for r in svc.engine.retrieve("reader", "How much flour do I need for sourdough bread?")
+    }
+    assert "Operates an independent bookshop named Page Turner" in {
+        r.memory.value for r in svc.engine.retrieve("reader", "Can you build a cash-flow sheet for our shop equipment repayments?")
+    }
+    assert "Writing a sci-fi novel" in {
+        r.memory.value for r in svc.engine.retrieve("reader", "My editor wants me to rewrite chapter 2 dialogue")
+    }
+
+    # Negative non-intrusive checks
+    for unrelated in (
+        "What is the capital of Peru?",
+        "How do I sort a list in Python?",
+        "Recommend a classic novel to read",
+        "Explain the difference between a Roth IRA and a traditional IRA",
+    ):
+        assert svc.engine.retrieve("reader", unrelated) == []
+
+
+def test_one_time_search_rejected_and_job_search_forgetting_preserves_career_experience(svc):
+    _say(svc, "I moved to Hyderabad and need recommendations for coworking spaces near Madhapur.",
+         prop(key="residence.city", kind="fact", value="Lives in Hyderabad", evidence="moved to Hyderabad"),
+         prop(key="location.neighborhood", kind="fact",
+              value="The user is looking for coworking spaces near Madhapur",
+              evidence="need recommendations for coworking spaces near Madhapur"))
+    assert [m.value for m in svc.engine.list_memories("reader")] == ["Lives in Hyderabad"]
+
+    # Job search conversation creates search goal + job-search portfolio intro; earlier career fact is standalone
+    _say(svc, "I have 7 years of backend engineering experience.",
+         prop(key="career.experience", kind="fact",
+              value="Has 7 years of backend engineering experience",
+              evidence="7 years of backend engineering experience"))
+    _say(svc, "I'm looking for staff engineer roles; my portfolio intro says I build reliable APIs.",
+         prop(key="goal.job_search", kind="goal",
+              value="Looking for staff engineer roles",
+              evidence="looking for staff engineer roles"),
+         prop(key="career.portfolio_intro", kind="project",
+              value="Portfolio intro highlights building reliable APIs",
+              evidence="portfolio intro says I build reliable APIs"))
+
+    svc.llm.add("forget_resolve", lambda msgs: (
+        # Verify sibling portfolio_intro from same conversation was included alongside goal.job_search
+        {"scope": "group", "targets": [
+            ln.split(":", 1)[0]
+            for ln in msgs[-1]["content"].splitlines()
+            if "job_search" in ln or "portfolio_intro" in ln
+        ]}
+    ))
+    out = svc.assistant.run_turn("reader", None, "Forget what I told you about my job search.")
+    assert "forgotten" in out.reply.lower()
+    remaining = {m.canonical_key for m in svc.engine.list_memories("reader")}
+    assert "career.experience" in remaining
+    assert "goal.job_search" not in remaining
+    assert "career.portfolio_intro" not in remaining

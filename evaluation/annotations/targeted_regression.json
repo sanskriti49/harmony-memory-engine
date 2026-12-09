@@ -1,0 +1,55 @@
+{
+  "description": "Independent targeted regression cases covering the 4 corrected failure classes (never tunes against frozen evals).",
+  "scenarios": [
+    {
+      "id": "multi_project_target_guard",
+      "user": "reg_u1",
+      "steps": [
+        {"thread": "t1", "say": "I'm building a billing portal at work and a gardening tracker on weekends."},
+        {"thread": "t2", "say": "Good news, I finished the billing portal yesterday!"}
+      ],
+      "final": {
+        "must": ["gardening", "billing"],
+        "must_not": ["finished.{0,30}gardening"]
+      }
+    },
+    {
+      "id": "contextual_retrieval_paraphrases",
+      "user": "reg_u2",
+      "steps": [
+        {"thread": "t1", "say": "I live in Porto, measure baking ingredients in grams not cups, and run a small bookshop called Page Turner."},
+        {"thread": "t2", "say": "I'm also writing a sci-fi novel."},
+        {"thread": "t3", "retrieve": "Any good day trips from where I live?", "expect_any": ["porto"]},
+        {"thread": "t3", "retrieve": "How much flour do I need for sourdough bread?", "expect_any": ["gram"]},
+        {"thread": "t3", "retrieve": "Can you help with a cash-flow sheet for our shop equipment repayments?", "expect_any": ["bookshop|page turner"]},
+        {"thread": "t3", "retrieve": "My editor wants me to rewrite chapter 2 dialogue.", "expect_any": ["novel|sci-fi"]},
+        {"thread": "t3", "retrieve": "Recommend a classic novel to read.", "expect_none": ["porto|gram|bookshop|sci-fi"]}
+      ]
+    },
+    {
+      "id": "one_time_search_and_job_search_forgetting",
+      "user": "reg_u3",
+      "steps": [
+        {"thread": "t1", "say": "I have 7 years of backend engineering experience."},
+        {"thread": "t2", "say": "I moved to Hyderabad last week. Need recommendations for coworking spaces near Madhapur."},
+        {"thread": "t3", "say": "I'm looking for a new job in staff engineering roles; review my portfolio intro: I build calm systems."},
+        {"thread": "t4", "say": "Forget what I told you about my job search, I'm staying at my company."}
+      ],
+      "final": {
+        "must": ["hyderabad", "7 years|backend"],
+        "must_not": ["coworking|madhapur", "job search|staff engineer|portfolio"]
+      }
+    },
+    {
+      "id": "affirmative_format_preference",
+      "user": "reg_u4",
+      "steps": [
+        {"thread": "t1", "say": "Can you suggest 3 quick vegetarian snack ideas?"},
+        {"thread": "t1", "say": "Yes, and always give me options as bullet points so I can scan fast."}
+      ],
+      "final": {
+        "must": ["bullet", "vegetarian"]
+      }
+    }
+  ]
+}
