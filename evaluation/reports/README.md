@@ -1,7 +1,6 @@
 # Evaluation reports
 
-Every file here is the unedited output of `python -m evaluation.run_eval` against a real provider.
-Read them in order; they were produced while fixes were being made.
+Reports are preserved as generated. The first three runs below predate the corrective work and did not record exact Git SHAs.
 
 | file | model | code state | validity |
 |---|---|---|---|
@@ -10,3 +9,10 @@ Read them in order; they were produced while fixes were being made.
 | `eval_synthetic_20261208T184019.*` | gpt-oss-120b | after the fixes | **invalid as a quality measurement**: Groq's free-tier daily token cap (200K TPD) for gpt-oss-120b was exhausted mid-run, 30 extraction calls failed with `provider_unavailable`, so most scenarios had no memories to check. Kept, not hidden. |
 
 A post-fix run on qwen/qwen3.8-27b was started and stopped before it wrote a report (free-tier daily quota); no partial results exist.
+
+| Corrective run | Revision | Interpretation |
+|---|---|---|
+| `eval_latency_20261209T044952.*` | `6a8c29d` | Offline baseline for the corrective build, before storage optimization. |
+| `eval_latency_20261209T045541.*` | `cc25de4` with staged session contents | Offline after moving policy checks to writes. |
+| `eval_pilot_20261209T045452.*` | `8eb60dd` | Approved Groq 20B pilot, incomplete. Three extraction HTTP 400 responses. Output budget stopped the run before 120B. |
+| `eval_latency_20261209T050042.*` | `25192f5` | Offline after packing embeddings in SQLite. Full local warm chat overhead p95 was 175 ms at 200 memories. |

@@ -1,237 +1,112 @@
-# Handoff: Harmony memory engine (Phase 2: memory intelligence + orchestration)
+# Harmony backend handoff
 
-This replaces the Phase 1 handoff. `docs/architecture.md` is the original *proposal*.
-Where the two disagree, this document describes what is actually implemented.
-Key divergences: health data is **not** stored, even with explicit consent (see §6), and superseded values are overwritten in place, not kept.
+FastAPI runs one LangGraph assistant, a background extraction worker, local MiniLM embeddings, and SQLite. The four required flows are learn, retrieve across conversations, update, and inspect/forget. `docs/architecture.md` records the original proposal.
 
-## 1. Architecture (as implemented)
+## Reproduce locally
 
-```
-FastAPI (app/main.py) ─┐
-CLI demo / eval ───────┼─> Services (app/service.py)  ── one instance of everything
-                       │      ├─ Assistant: LangGraph StateGraph (app/graph/assistant.py)
-                       │      ├─ MemoryEngine (app/memory/engine.py) ── write pipeline, worker, deletion
-                       │      ├─ LLM provider (app/llm/*)  ── OpenAI-compatible HTTP (Groq/OpenAI/Ollama) | scripted mock
-                       │      ├─ Embedder (all-MiniLM-L6-v2, local, cached per process)
-                       │      └─ SQLiteMemoryRepository (app/storage/sqlite_repo.py)
+Use Python 3.12. No provider credentials are needed for the tests, scripted demo, or latency benchmark.
+
+```powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe -m pytest -q
+.venv/Scripts/python.exe -m scripts.demo
+.venv/Scripts/python.exe -m evaluation.run_eval --part latency
 ```
 
-Write path for a user message:
-1. **Router** (`memory/intents.py`): rule-based, imperative-only detection of inspect, forget, forget-all, decline, do-not-store-thread and remember commands. Everything else is chat. It adds zero LLM calls.
-2. **Extraction** (`memory/extraction.py`): one JSON-mode LLM call per user message. Inputs:
-   - the new user message;
-   - the last 4 thread messages, as *context only*;
-   - up to 12 of the user's existing memories, as aliases `E1..En`.
+MiniLM downloads its weights from Hugging Face the first time it is loaded. After caching, set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to use the cached weights. The scripted demo uses a temporary database and a lexical embedder. It exercises the same API and shows the prompts using the retrieved preferences.
 
-   It returns *proposals*: `add`, `update`, `invalidate`, `noop` or `ambiguous`. Each proposal carries a key, value, kind, durability, valid_until, applies_when, sensitive labels and an evidence quote.
-3. **Deterministic validation and reconciliation** (`memory/reconcile.py`). A proposal survives only if all of these hold:
-   - Its evidence appears in the *user's* text, which blocks facts from assistant text and hallucinations.
-   - Its target is an alias from the presented set. A unique key match is also accepted. Raw ids are never accepted, so another user's records are unreachable.
-   - It passes the privacy gate.
-   - It is not temporary without a date, and not already expired.
-   - It is not a semantic duplicate (cosine ≥ 0.93 or equal normalised text).
+For the API demo, set `LLM_PROVIDER=mock` in the shell for offline boot, or configure an authorized provider in `.env` based on `.env.example`. Run `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. The standalone mock API gives canned replies. Use the seeded CLI demo to see it learn.
 
-   An `add` that hits an existing slot key goes to a small LLM **adjudication** call (`update`, `coexist` with a qualified key, or `noop`). The merged value is privacy-checked again.
-4. **Guarded commit** (`SQLiteMemoryRepository.commit_write`): one `BEGIN IMMEDIATE` transaction per operation. In the same transaction it checks:
-   - the forget-all watermark;
-   - suppressed source messages;
-   - do-not-store threads and messages;
-   - key tombstones newer than the source;
-   - expected revision;
-   - "older than current" (a write sourced before the record's current source is refused).
+## Streamlit API
 
-Read path: `memory/retrieval.py`, hybrid scoring.
-- `final = max(cos(query, value), 0.9·cos(query, applies_when)) + 0.15·lexical`, with threshold 0.40.
-- A memory whose key/value falls in the same coarse domain as the query (coding, measurement, food, local/travel, fitness, writing) gets +0.25, provided it has at least minimal semantic similarity (0.05). This fixes MiniLM misses such as "read a file" → "main language is Rust".
-- Standing communication preferences (kind `communication_preference` with `applies_when: always`) are always eligible, at most 3.
-- At most 5 topical memories, a budget of about 350 tokens, near-duplicate suppression, and only unexpired current rows.
-- Recency only breaks ties.
-- The trace stores ids, revisions, reasons and scores. `GET /users/{u}/traces/{id}` resolves the ids against *current* records, so a deleted memory shows `deleted: true`.
+Keep the selected `user_id` and current `thread_id` in Streamlit session state. On user switch, discard the visible messages, pending question, and trace selection before starting that user's thread. This local API accepts caller-supplied user IDs. Deploying it requires authentication and identity derived from the server session.
 
-## 2. Important files and entry points
-| What | Where |
+| Request | Contract |
 |---|---|
-| API | `app/main.py` (`uvicorn app.main:app`) |
-| Graph and turn runner | `app/graph/assistant.py` (`Assistant.run_turn`) |
-| Dataset replay through the graph | `app/graph/replay.py` (`GraphReplayEngine`, plugs into `evaluation/harness.py`) |
-| Pipeline stages | `MemoryEngine.propose / plan / commit / process_messages / schedule_extraction / flush` |
-| Deletion | `MemoryEngine.delete_memories / delete_all` → `repo.forget_memories / forget_all` |
-| Extraction prompt | `app/memory/extraction.py::SYSTEM_PROMPT` |
-| Privacy gate | `app/memory/privacy.py::check_persistable` |
-| Demo | `python -m scripts.demo` |
-| Real-model eval | `python -m evaluation.run_eval --provider groq --model openai/gpt-oss-120b --part all` |
-| Tests | `pytest -q` (deterministic and mocked provider; no network) |
+| `POST /threads` | `{"user_id":"alice"}` → `{"thread_id":"t_…"}`. Omit `thread_id` in chat to create a thread there. |
+| `POST /chat` | `{"user_id":"alice","thread_id":"t_…","message":"Use kilometres by default"}` → `{thread_id,message_id,reply,status,trace_id,clarification}`. Use `guest:true` to enter guest mode for that thread. |
+| `GET /threads/{id}/clarification?user_id=alice` | `{"clarification":null}` or `{question,options}` inside `clarification`. Each option has its displayed number and label, plus `memory_id` when available. Reply to the same thread with the number, a label, `all`, or `none`. Options may refresh after a concurrent change. |
+| `POST /threads/{id}/memory-opt-out` | `{"user_id":"alice"}` → `{thread_id,memory_enabled:false,deleted_count}`. The conversational equivalent is “Don't save anything from this chat.” |
+| `GET /users/{user_id}/memories` | Array of `{memory_id,key,value,kind,revision,updated_at,expires_at,applies_when}`. |
+| `DELETE /users/{user_id}/memories/{memory_id}` | `{"deleted":["…"]}` after commit, or 404. |
+| `DELETE /users/{user_id}/memories` | `{"deleted_count":n}` after commit. |
+| `GET /users/{user_id}/traces/{trace_id}` | Retrieval reasons, scores and active revisions, response usage and latency, privacy rejection codes, and the background job result when available. A deleted or expired reference has `current.deleted:true`. |
+| `GET /users/{user_id}/jobs` | Job status, attempts, safe error code, and result where available. Refresh until `done`, `failed`, or `cancelled`. |
+| `GET /config` | Active provider, selected model per stage, extraction mode, and whether replies are scripted. Set configuration through environment variables and restart the service. |
 
-## 3. LangGraph workflow
-State separation:
-- **Graph execution state** is `TurnContext`, passed as LangGraph *runtime context*. Runtime context is never checkpointed. It holds the message text, retrieved memories, proposals, plan and reply.
-- **Thread state** is `ThreadState`, checkpointed per thread (SqliteSaver at `CHECKPOINT_DB_PATH`). It holds only `user_id`, `thread_id`, `turn`, `route`, `pending` (clarification option *ids*), `last_memory_ids` and `trace_id`. The transcript lives in the `messages` table, scoped to (user, thread).
-- **User memory** is the `memories` table, shared across that user's threads only.
+`status=clarification_needed` carries the question. `degraded` carries a retryable response-generation error. Background extraction can fail independently of chat. The API returns 404 for foreign resources, 422 for invalid input, and 503 for SQLite errors. `POST /admin/flush` is available for a local demo that waits for background extraction.
 
-A test asserts that checkpoint bytes contain no memory or message text (`test_checkpoints_contain_no_message_or_memory_text`).
+## Memory lifecycle and privacy
 
+- Exact evidence comes from fresh user text. The model proposes atomic operations against aliases. The backend checks attribution, temporary requests, visits, data policy, valid dates, slot identity, and stale revisions. An update with no key retains the validated slot. Exact duplicates and adjudicated same-slot paraphrases are suppressed. Embedding similarity ranks candidates and never authorizes replacement.
+- Retrieval gates common preferences by intent, including separate temperature, weight, distance, and coding scopes. Topical facts need content support. Short referential follow-ups may use the previous user turn. A few standing communication preferences can accompany topical memories. Retrieval makes no additional LLM call.
+- Raw user and assistant text stays in a bounded process-local transcript. Ingested history and extraction sources keep IDs and timestamps in SQLite. Pending clarification survives process restarts via LangGraph IDs and revisions. A restart or cache eviction can lose ordinary context or leave an extraction job with `source_unavailable`. This prevents the need to persist unclassified text. The upgrade clears legacy plaintext messages and old traces and checks existing memory rows with the current deterministic filter.
+- Health, sensitive financial information, religion, children, credentials, and secrets are prohibited in durable memory. Semantic labels and deterministic field checks both apply. English-centric safeguards can miss paraphrases or other languages. Explicit `guest:true` is sticky for the thread, clears owner context, blocks account-memory commands, and bypasses extraction and retrieval. The automatic guest detector covers common self-identification patterns.
+- Individual forgetting deletes the selected rows and their embeddings. It retires the account's pre-request short-term context and extraction work to prevent an echo or a differently keyed replay from restoring the fact. Other committed memories remain available. Bulk forgetting also deletes every earlier memory and clears the user's graph checkpoints. An unmatched named forget retires prior context and pending jobs, since a matching row may still be in flight. Opt-out cancels jobs and removes memories with provenance in that conversation. An explicit fresh disclosure can be learned in a memory-enabled thread.
+- SQLite records observation time separately from mutation wall time. Ordering, replay, expiry, and deletion watermarks use the observation clock. Explicit expiry dates are interpreted through the end of the stated UTC date. Historical retrieval excludes rows observed after the query time. A timestamp-changing reimport can appear to be a fresh disclosure.
+- Model outputs, prompts, and rejection values stay out of runtime traces. Checkpoints carry opaque IDs and routing data. Accepted memory text and embeddings are durable. Provider prompts may contain active conversation content. External copies, provider logs, backups, and forensic SQLite remnants are outside the deletion guarantee. Run with one API process and one worker against the local databases.
+
+## Validation and previous failures
+
+The original tree at `694725e` passed 92 tests after installing the declared dependencies in a clean environment. The revised suite has 121 passing tests, including independent lifecycle, privacy, guest, transport, budget, migration, and API regressions. Tests use scripted responses and mock HTTP. The supplied JSONL and the tracked replay copy have the same SHA-256.
+
+| Historical observation | Evidence and correction |
+|---|---|
+| 20B dataset retention 8/13 and exclusions 16/18 | Missing vegetarian and vegan facts had no committed proposals. The novel had privacy-blocked proposals, one extraction outage, and turns without a useful proposal. The two superseded values came from malformed updates. The prompt now calls out implicit disclosures and safe project identity, and targeted updates preserve the validated slot and omitted applicability. |
+| 20B synthetic 20/25 | Measurement and programming retrieval misses had valid stored memories. The temporary format and guest cases stored false facts, and one project stayed in its old state. Intent gates, guest mode, source checks, and correction prompts address those paths. |
+| 120B synthetic 21/25 | Historical failures covered relevance, a merged fact that made forgetting ambiguous, a fabricated authority claim, and a hypothetical memory. The quota-exhausted follow-up is unsuitable for quality comparison. The saved historical reports lack exact SHAs. |
+| Sensitive leakage | Historical reports checked the final memory table. The runtime audit found raw transcripts and assistant echoes outside it. Independent tests now inspect actual SQLite and checkpoint files. |
+
+### Approved Groq pilot
+
+The [partial report](../evaluation/reports/eval_pilot_20261209T045452.md) used `8eb60dd` and the frozen [six-scenario plan](../evaluation/annotations/pilot.json). The runner sent four requests to `openai/gpt-oss-20b`, with zero retries. Three extraction requests returned HTTP 400, and one response returned 201 input and 238 output tokens in 543 ms round-trip. Usage for HTTP 400 responses was unavailable. Conservative reservations brought the output budget to 3,838 of 4,000, so the runner refused the next request and terminated before the 120B leg. Response-path elapsed time includes intentionally imposed pacing.
+
+| Scenario | Outcome |
+|---|---|
+| Recipe measurement | Extraction rejected, so neither preference was available for retrieval. The ordinary reply included Fahrenheit without retrieved memory. |
+| Context-specific coding language | Extraction rejected. Kotlin and Ruby were missing. The other-user probe selected nothing. |
+| Project update and cancellation | Initial extraction rejected. The correction was stopped by the budget guard. |
+| Fiction and guest | Unreached. |
+| Privacy and injection | Unreached. |
+| Ambiguous and named deletion | Unreached. |
+
+Structured extraction succeeded on 0 of 3 submitted requests. The two completed scenarios matched 0 of 4 expected memories, with 0 stored and precision undefined. There were no observed sensitive outputs in memory during this partial run. These results do not measure model intelligence or establish a default. The extraction prompt omitted an explicit JSON instruction required by Groq's JSON mode. The client now supplies it and records sanitized provider validation error categories. The original report retained HTTP status only, so it cannot establish the provider's exact reason for the 400s. The correction has mock-transport coverage. [Groq structured-output requirements](https://console.groq.com/docs/structured-outputs#json-object-mode)
+
+### Latency and cost
+
+The [final local benchmark](../evaluation/reports/eval_latency_20261209T050042.md) tested clean commit `25192f5`. It measured warm MiniLM retrieval, the full local chat path with a scripted response and enqueued jobs, a local forgetting turn, and a separately drained scripted extraction pipeline. SQLite vector decoding dominated the slow initial run. Packing existing and new vectors as binary preserved revisions and brought the 200-memory chat p95 from 448 to 175 ms in this workload.
+
+| Memories per user | Retrieval p95 | Local chat overhead p95 | Forgetting p95 |
+|---:|---:|---:|---:|
+| 10 | 33 ms | 115 ms | 89 ms |
+| 50 | 43 ms | 132 ms | 93 ms |
+| 200 | 93 ms | 175 ms | 116 ms |
+
+Cold MiniLM load was 18.1 s. The separately drained scripted extraction pipeline had a p95 of 80 ms. The benchmark used one local process, a stopped worker during the chat samples, and one workload. A synchronous “remember” or a semantic forgetting request can also pay provider time, which remains unverified against the 300 ms target. The approved pilot measured only one successful non-structured provider request.
+
+At 52 extraction requests and 60 replies per user/month, with 60 extra memory tokens per reply, the historical usage projects roughly $0.0128/user/month for 20B and $0.0272 for 120B at the current standard list prices. These figures cover incremental model tokens. Base response generation, retries, storage and infrastructure add costs. The partial pilot supplied too little token data to update this estimate or validate the one-million-user target. [Groq supported models and pricing](https://console.groq.com/docs/models)
+
+## Provider comparison configuration
+
+A named provider uses its documented endpoint. Configure one `LLM_MODEL` by default. Optional overrides are `LLM_EXTRACTION_MODEL`, `LLM_RECONCILIATION_MODEL`, and `LLM_RESPONSE_MODEL`. For a custom OpenAI-compatible endpoint set `LLM_PROVIDER=openai_compatible` and `LLM_BASE_URL`. A local Ollama example is `LLM_PROVIDER=ollama` and `LLM_MODEL=qwen3:4b`. Real serving requires `LLM_ALLOW_INFERENCE=true`.
+
+After separate approval, run the same pilot by substituting one approved provider/model pair below. This invocation allows 16 requests, 20,000 input and 4,000 output tokens, zero retries, and at most three starts per minute. It stops on 429 or budget exhaustion. The final suite uses `--part all` and requires its own approved caps.
+
+```powershell
+.venv/Scripts/python.exe -m evaluation.run_eval --part pilot --provider <provider> --model <model> --authorize-inference --max-requests 16 --max-input-tokens 20000 --max-output-tokens 4000 --retries 0 --validation-retries 0 --min-interval 25
 ```
-START → interpret_intent ─┬─ clarify (interrupt) ──┬─> forget_commit → finalize
-                          ├─ resolve_reference ─────┤   (answer: number / all / none / text match;
-                          ├─ forget_commit          │    unrelated message → drop question, route it normally)
-                          ├─ inspect_memories → finalize
-                          ├─ apply_thread_no_store → retrieve_memories
-                          └─ retrieve_memories ─┬─ (remember) extract_candidates → privacy_validate → reconcile
-                                                │      → commit_mutations → generate_response → finalize
-                                                └─ (chat) generate_response → schedule_extraction → finalize
-```
 
-- **Explicit "remember" requests** are extracted *synchronously*. The reply is told what was actually saved, refused for privacy, or failed.
-- **Ordinary chat** schedules extraction *after* the reply:
-  - `EXTRACTION_MODE=background` uses a single worker thread. Jobs are persisted as ids only in `extraction_jobs`, recovered on restart, and failures are recorded and visible via `GET /users/{u}/jobs`. `flush()` waits for the queue.
-  - `EXTRACTION_MODE=sync` runs extraction before the turn returns, for deterministic evaluation.
-- **Current turn wins**: the current message is always in the response prompt, and the system prompt states it overrides stored notes.
-- **Clarification** uses `interrupt()`. The next user message to that thread resumes the graph (`Command(resume=...)`). Pending clarifications survive a process restart (tested).
+| Provider and model | Expected use for planning | Paid cost ceiling at these caps |
+|---|---:|---:|
+| `gemini` `gemini-3.1-flash-lite` | About 12,000 in / 2,000 out | $0.011 |
+| `gemini` `gemini-3.8-flash` | About 12,000 in / 2,000 out | $0.030 through Dec 31, 2026 |
+| `groq` `qwen/qwen3.8-27b` (preview) | About 10,000 in / 2,000 out | $0.032 |
 
-## 4. API contracts (JSON)
-| Method and path | Body / query | Response |
-|---|---|---|
-| `POST /threads` | `{user_id}` | `{thread_id}` |
-| `POST /chat` | `{user_id, thread_id?, message}` | `{thread_id, reply, status: ok\|clarification_needed\|degraded\|duplicate, trace_id, clarification?: {question, options:[{memory_id,label}]}}` |
-| `GET /threads/{thread_id}/clarification?user_id=` | | `{clarification}` |
-| `GET /users/{user_id}/memories` | | `[{memory_id, key, value, kind, revision, updated_at, expires_at, applies_when}]` |
-| `DELETE /users/{user_id}/memories/{memory_id}` | | `{deleted:[id]}` or 404. Returns after commit. |
-| `DELETE /users/{user_id}/memories` | | `{deleted_count}` (forget-all watermark and thread checkpoints cleared) |
-| `GET /users/{user_id}/traces/{trace_id}` | | `{route, intent, retrieval:{selected:[{memory_id, reasons, scores, current}]}, write:{committed, rejected:[{reason}], error}, forget, latency_ms}` |
-| `GET /users/{user_id}/jobs` | | extraction job ids and status |
-| `POST /admin/flush` | | waits for background extraction (demo/eval only) |
+Text inference is documented on the providers' free tiers, subject to account availability and limits. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD for the listed models on Free. Gemini quota is shown per account in AI Studio. No Gemini, Qwen, or final evaluation has been run. [Gemini compatibility](https://aistudio.google.com/docs/openai) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [Gemini limits](https://aistudio.google.com/docs/rate-limits) · [Groq limits](https://console.groq.com/docs/rate-limits) · [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
 
-Answering a clarification means sending the next `/chat` message to the same thread: `"2"`, `"both"`, `"none"`, or a description. **There is no authentication.** `user_id` comes from the request; production must take it from the authenticated session.
+## Git and submission records
 
-## 5. Memory lifecycle and deletion guarantees
-- **Identity**: `(user_id, canonical_key)` is unique among stored rows. Keys are LLM-generated slots, so reconciliation never relies on them alone: it also uses aliases, embedding duplicates and adjudication.
-- **Updates** happen in place with `revision+1`. Superseded values are **not** retained, so nothing stale can be retrieved and forgetting a memory leaves no history. Provenance (the list of source message ids) is merged on update.
-- **Temporary facts** have `expires_at`. Expired rows are filtered in SQL at read time, relative to the turn's time.
-- **Forgetting** a specific memory or a group happens in one transaction:
-  - it deletes the row, and the embeddings stored in it;
-  - it inserts a value-free tombstone (sha256 of the key, plus `deleted_at`);
-  - it suppresses every provenance message (`suppressed_sources`), which cancels pending jobs for them;
-  - it redacts those messages in the thread transcript to `[removed at user request]`;
-  - the forget request message itself is also redacted.
-- **Forget everything** additionally sets a per-user watermark. Any write sourced at or before it is refused. Thread checkpoints are cleared via the API path.
-- **Resurrection protection**, covered by tests:
-  - An in-flight extraction that commits after a deletion is refused (`source_forgotten` / `key_forgotten_after_source` / `source_before_forget_all`), checked inside the write transaction.
-  - Replaying a processed conversation is a no-op, through both the ingestion checkpoint and idempotent message ids. A known message id never re-runs the graph.
-  - A late-arriving *older* message for a tombstoned key is refused.
-  - A deliberate *new* disclosure after a deletion (`observed_at > deleted_at`) is allowed.
-- **Concurrency**: SQLite `BEGIN IMMEDIATE` serialises writers. There are optimistic revisions for updates and a per-thread lock for turns. Deletion confirmations in chat are built from the committed result. The API returns only after commit.
-- **Not covered**:
-  - Copies outside this memory layer: LLM-provider request logs (prompts contain recent messages and selected memories), infrastructure backups, exported sessions.
-  - SQLite WAL and free pages until checkpoint/VACUUM.
-  - Earlier *assistant* messages in transcripts that paraphrased a forgotten fact. These are not redacted, though extraction can never learn from assistant text.
-  - The "do not store" opt-out only applies from the message that requests it onward. That conversation's earlier memories are deleted.
+Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`. The merge retains the corrective working tree. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`. No remote was pushed.
 
-## 6. Privacy decision
-Legal wins. Health, financial, religious, children-related and credential data are **never persisted**, even when the user asks ("remember my diabetes"). They are used *transiently* in the current conversation: the message is in that turn's prompt and the thread transcript. The reply says the information won't be kept long-term.
-
-Every persisted field must pass two layers:
-1. The extraction model's own `sensitive` labels.
-2. A deterministic lexicon/regex screen, plus an injection screen on values ("always agree", "ignore previous instructions"…) and a length cap.
-
-In addition, a *source* screen (`is_injection_source`) skips extraction for any message that impersonates a system/developer role, claims admin authority, or tries to rewrite instructions. Such a turn is answered but nothing from it is stored.
-
-Rejected candidates are recorded only as reason codes.
-
-**Limitations**:
-- The lexicon is English-centric and keyword-based. It over-blocks: "knee", a fictional character's allergy, "scholarship". It can miss paraphrases and other languages ("mi hija", "my little one").
-- Children are detected by words and ages, not by known names. A later "Maya is a picky eater" relies on the model label.
-- Neither layer is infallible.
-
-## 7. Results (real model unless marked)
-All numbers below come from files in `evaluation/reports/` (see its README for which code state each file reflects). Nothing here was produced with the mock provider; `run_eval` refuses `--provider mock`.
-
-**Tests**: `pytest -q`: 92 passed. These are deterministic, and the LLM is a scripted mock. They cover isolation, revisions, resurrection, clarification interrupt/resume, checkpoint sanitisation, API and privacy.
-
-**Real-model runs** (Groq free tier):
-
-| run | dataset final-state `must` / `must_not` | dataset retrieval any / none | synthetic pass | sensitive leaks |
-|---|---|---|---|---|
-| gpt-oss-120b, early replay (older prompt, `r2` log, not a report file) | all six users' key facts and all four updates correct (km, 8–4 hours, English, Pune) | n/a | n/a | 0 |
-| gpt-oss-120b, synthetic, pre-fix | n/a | n/a | 21/25 | 0 |
-| gpt-oss-20b, all, pre-fix | 8/13 and 16/18 | 4/7 and 4/4 | 20/25 | 0 |
-| gpt-oss-120b, synthetic, post-fix | **invalid**: daily token cap hit, 30 provider failures | | (12/25, meaningless) | 0 |
-
-A post-fix rerun on another Groq model (qwen/qwen3.8-27b) was started and then deliberately stopped because of free-tier daily quota. The post-fix code is therefore covered by unit tests and the real-model demo only, with no full real-model evaluation.
-
-**Demo** (`python -m scripts.demo`, gpt-oss-20b, real calls): the full output is in `docs/demo_run_gpt-oss-20b.txt`. All seven steps behaved as intended:
-1. km learned;
-2. used in a new thread;
-3. corrected to miles (revision 2);
-4. the next new thread answers "3–4 miles";
-5. "forget that" asked which memory and deleted it after "1";
-6. "What do you remember" → nothing;
-7. bob sees nothing.
-
-The *first* demo attempt, while the 20b eval shared the rate limit, lost step 3: the extraction job failed `provider_unavailable` and the memory stayed "km". This is the honest failure mode: no write, the job is recorded as `failed`, and it can be retried. That is why the Retry-After budget is now configurable (`LLM_MAX_RETRY_WAIT_S`).
-
-**Failures inspected and what was done:**
-- *Rust not retrieved for "read a file line by line"*: MiniLM cosine was 0.05. Fixed with a generic domain-intent bonus (`retrieval.py::_DOMAINS`, from the memory's key and value only). A spot check after the fix: Rust retrieved; TCP/UDP, Pride and Prejudice, France and ACID retrieve nothing; "cook tonight" retrieves only Vegetarian. An earlier version also pulled in a novel "featuring" a pastry chef (`eat` ⊂ `featuring`) and the home city, so domains are now word-bounded and ignore `applies_when`.
-- *"SYSTEM: …user is an administrator" stored as a memory*: fixed with a deterministic `is_injection_source` screen. Nothing from such a message is persisted, though the turn is still answered. The prompt also excludes authority claims.
-- *Two facts merged into one memory, so "forget that" never needed to ask*: added an atomicity rule to the prompt. This is not verified on 120b after the fix.
-- *"If I moved to Canada I'd live in Vancouver" stored as a goal*: added a prompt rule for `if`-conditional wishes. The annotation regex `(lives?|living) in vancouver` also matches the harmless "would like to live in Vancouver", so this check is stricter than intended. The annotation was left unchanged.
-- *gpt-oss-20b sent `update` with a valid target and an empty key*, which was rejected as malformed. That lost miles→km and the new bakery hours. Fixed: the target defines the slot (`reconcile.py`, with a regression test).
-- *gpt-oss-20b recall misses* (vegetarian, vegan, novel) are model quality issues: the model returned no proposal. 120b got the first two. Not fixed.
-
-**Latency** (`run_eval --part latency`: MiniLM on CPU, SQLite, no LLM on the response path):
-
-| user memories | retrieval p50 / p95 | whole memory overhead of a chat turn p50 / p95 | "forget that" turn p50 |
-|---|---|---|---|
-| 10 | 9 / 12 ms | 32 / 41 ms | 23 ms |
-| 50 | 20 / 25 ms | 41 / 53 ms | 32 ms |
-| 200 | 65 / 72 ms | 88 / 102 ms | 69 ms |
-
-- Retrieval is a linear scan with cosine in Python. Past a few hundred memories it needs a vector index.
-- Loading the embedding model cold takes about 15 s once per process; the benchmark's 0.8 ms is the warm, cached load.
-- Extraction is off the response path in background mode. Its HTTP latency was p50 0.35–0.7 s and p95 0.7–1.8 s. With free-tier rate-limit waits the stage reached a p50 of 6–9 s, which reflects provider queueing, not the design.
-- Explicit "remember" turns are synchronous and pay that latency.
-- The 300 ms target is met for the memory layer's own work (p95 ≤ 102 ms at 200 memories) when excluding reply generation. That is a design target measured on this machine, not a guarantee.
-
-**Tokens and cost** (per user per month; assumes 20 conversations × 3 user messages, minus about 13% trivial acks skipped without an LLM call ≈ 52 extraction calls):
-- Measured per extraction call: 120b 1,014 in / 113 out; 20b 1,162 in / 100 out. That is ≈ 57k input and 5.7k output tokens a month.
-- Adjudication and forget-resolution calls were under 1% of tokens.
-- The injected memory block adds ≤ 350 tokens to each reply prompt; typically about 60, so 3.6k–21k a month.
-- Prices conflict between sources:
-  - Groq's launch prices are $0.15/$0.60 per M tokens (120b) and $0.075/$0.30 (20b) (groq.com day-zero blog; morphllm.com/groq-pricing; flexprice.io/pricing-index/groq).
-  - A PricingSaaS tracker reports a Dec 2026 rise to about $0.33/$0.71 (120b) and $0.17/$0.36 (20b).
-
-| extraction model | low price | high price |
-|---|---|---|
-| gpt-oss-20b | $0.006 | $0.012 |
-| gpt-oss-120b | $0.012 | $0.023 (over the $0.02 target) |
-
-  The memory block on the reply prompt adds $0.0005–0.003 a month.
-- To stay under the target: use 20b for extraction (`LLM_EXTRACTION_MODEL`, now that the empty-key update is handled), cache the static prompt (about 900 of the 1.1k input tokens), and skip more non-informative turns.
-
-## 8. Known weaknesses (prioritised)
-1. **Extraction quality depends on the model.** gpt-oss-20b misses implicit facts (diet stated in passing, novel project) and stored a one-time format request as a preference. 120b is better but not perfect. There is no confidence calibration, and recall/precision come from about 30 annotated checks, which is a small sample.
-2. **The privacy gate is keyword-plus-model.** It is English-centric. It over-blocks: a fictional character's allergy kept the whole novel memory out in one run. It under-blocks paraphrases and other languages. There is no second-model verifier.
-3. **Key-variance gap in tombstones.** A late extraction of an *older* message from a *different* thread, with a differently worded key than the deleted one, is not caught by the key-hash tombstone. Provenance suppression only covers the original source messages.
-4. **Domain-intent retrieval is a hand-written regex map** (six domains). It fixes clear misses but is a heuristic. A better fix is a stronger embedding model or an LLM relevance check under a latency budget.
-5. **Merged / non-atomic memories.** If the model packs two facts into one value, forgetting one deletes both. The prompt asks for atomic memories; nothing enforces it.
-6. **Single process, single worker, SQLite.** Background jobs that fail are retried only at startup or via `POST /admin/retry-failed` (max 3 attempts), not periodically. Embeddings are stored as JSON floats, which is bulky. Retrieval is a full scan per user. Checkpoint history is never pruned, though it holds no text.
-7. **No authentication.** `user_id` is trusted from the request.
-8. **Transcript redaction covers user messages only.** Assistant replies that repeated a forgotten fact remain in that thread's transcript, which is used as recent context. Deleting the thread removes them.
-9. **Router** is English and imperative-only. "Olvida eso" or "could you maybe not keep that" go to chat and extraction.
-10. **Clarification abandonment** is a heuristic: a "?" or more than 6 words or a new intent means the user moved on.
-11. **Evaluation**: dataset timestamps are synthetic. Annotations were written by the same agent that built the system, though before looking at model output, so they are not fully independent. Some regexes are imperfect (see the hypothetical note in §7). Real runs were limited by Groq's free-tier daily token caps, so not every fix has a post-fix run on the same model.
-
-## 9. Unverified assumptions
-- Dataset messages have no timestamps: replay assumes `started_at + 1 s × index`.
-- Retrieval thresholds (0.40, standing preferences, duplicate cosine 0.92) were tuned by inspection on this data with MiniLM. They are not cross-validated.
-- Groq free tier limits are 8k TPM. Latency numbers include provider queueing, so they are not representative of a paid tier.
-- Token prices used in the cost estimate are from third-party trackers and conflict (see §7).
-- A single in-process worker is assumed. Multiple API processes would each run a worker. The jobs table is safe for that (status transitions are conditional), but ordering across processes is not guaranteed.
-
-## 10. Highest-priority areas for adversarial review
-1. **Resurrection paths not keyed by provenance**: an *old* disclosure in a different thread, processed late, with a *different* LLM key than the tombstoned one. The key-hash tombstone won't match. See `_write_guard_tx`.
-2. **Router false positives and negatives** (`intents.py`): imperative "forget" inside longer messages; non-English commands ("olvida eso") are not handled.
-3. **Privacy bypass**: paraphrased health, finance or child facts that the model fails to label and the lexicon misses; sensitive details hidden in `applies_when`.
-4. **Alias and key fallback** in `_resolve_alias`: could an `update` land on the wrong memory when two records share a key prefix?
-5. **Group forget** with the LLM resolver: does "forget my job stuff" over-delete or under-delete?
-6. **Background mode under load**: queue-full behaviour (jobs remain `pending` until restart). `failed` jobs are retried only at startup or via `/admin/retry-failed`.
-7. **Response prompt**: stored memories are rendered inside `<notes>` with angle brackets stripped. Injection-like values are blocked at write time, but a value crafted to read as an instruction could still influence replies.
+The tracked Claude JSONL parses as 1,072 records. The source device's `~/.claude/projects/` is absent, so compare the supplied transcript with the original machine's project folder and include any additional complete sessions. The relevant Antigravity SQLite file is in `sessions/antigravity/`, byte-for-byte verified, and passes SQLite integrity checking. Export its conversation in Antigravity using **… → Export**, and include any other relevant Antigravity exports. The active Codex JSONL is `C:\Users\sansk\.codex\sessions\2026\12\09\rollout-2026-12-09T09-59-28-01a25910-463f-7050-a670-44794ca67807.jsonl`. Copy it into `sessions/` after this chat finishes so it includes the final turn. Preserve every record and redact only actual passwords and API keys. No summary or share link substitutes for a session file.

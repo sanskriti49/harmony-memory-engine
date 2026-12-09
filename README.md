@@ -1,45 +1,16 @@
 # Harmony Memory Engine
 
-A persistent, privacy-aware memory layer for a chat assistant: it learns what is
-worth remembering, uses it in later conversations, updates it when things change,
-and forgets on request ("forget that"), with LangGraph orchestration and a FastAPI API.
+Harmony learns useful information from conversations, applies it in future chats, updates it when circumstances change, and lets users inspect or forget memories. It uses FastAPI, LangGraph, SQLite, and local embeddings.
 
-Start with **[docs/handoff.md](docs/handoff.md)**: architecture, guarantees, measured results and known weaknesses.
+## Run the offline demo
 
-## Setup (Linux/macOS; Windows: `.venv\Scripts\Activate.ps1`)
-
-```bash
-python -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env          # set LLM_PROVIDER / LLM_MODEL; export GROQ_API_KEY (or OPENAI_API_KEY)
+```powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe -m scripts.demo
+.venv/Scripts/python.exe -m pytest -q
 ```
 
-## Run
+The demo uses scripted model responses and a fresh temporary database. It exercises learning, cross-conversation personalization, correction, clarification, forgetting, and user isolation.
 
-```bash
-uvicorn app.main:app --reload                      # API, see docs/handoff.md section 4
-python -m scripts.demo                             # 7-step end-to-end demo via the API
-pytest -q                                          # deterministic + mocked-provider tests
-python -m evaluation.run_eval --provider groq --model openai/gpt-oss-120b --part all
-```
-
-## Layout
-
-```text
-app/
-  main.py               FastAPI routes (chat, threads, memories, traces, jobs)
-  service.py            composition root shared by API, demo and evaluation
-  graph/assistant.py    LangGraph StateGraph, interrupt/resume clarification
-  graph/replay.py       replays recorded conversations through the same graph
-  memory/engine.py      MemoryEngine: write pipeline stages, background worker, deletion
-  memory/extraction.py  structured extraction prompt + schemas, slot adjudication
-  memory/reconcile.py   deterministic validation/reconciliation of proposals
-  memory/privacy.py     persistent-memory privacy gate
-  memory/retrieval.py   hybrid retrieval + traces
-  memory/forgetting.py  conversational deletion target resolution
-  memory/intents.py     rule-based memory-command router
-  storage/sqlite_repo.py transactional SQLite store, guarded writes, tombstones
-  llm/                  provider interface, OpenAI-compatible client, scripted mock
-evaluation/             harness, annotations, real-model runner, reports/
-data/conversations.jsonl supplied dataset
-```
+See the [backend handoff](docs/handoff.md) for the Streamlit API, provider configuration, replay commands, benchmarks, and submission steps. The [evaluation reports](evaluation/reports/) retain the historical runs and the partial Groq pilot. Hosted and local LLM inference require explicit opt-in.

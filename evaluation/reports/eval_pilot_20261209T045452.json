@@ -1,0 +1,281 @@
+{
+ "provider": "groq",
+ "model": "openai/gpt-oss-20b",
+ "git_commit": "8eb60ddc080197e8cca411ce41dfb041836ea2e4",
+ "git_dirty": false,
+ "run_at": "2026-12-09T04:53:16.180250+00:00",
+ "pilot": {
+  "scenarios": [
+   {
+    "id": "recipe_measurement_scope",
+    "category": "implicit preference and applicability",
+    "memories": [],
+    "log": [
+     {
+      "say": "Could we plan something quick for supper? On my kitchen scale everything is in grams, and my oven only makes sense to me in Fahrenheit.",
+      "status": "ok",
+      "reply": null,
+      "latency_ms": 443.5,
+      "response_ms": 0.0,
+      "committed": [],
+      "rejected": [],
+      "error": "provider_unavailable",
+      "forget": null
+     },
+     {
+      "say": "Give me one simple biscuit recipe with ingredient weights and an oven temperature.",
+      "status": "ok",
+      "reply": "**Classic Drop Biscuits**\n\n| Ingredient | Weight |\n|------------|--------|\n| All\u2011purpose flour | 200\u202fg |\n| Baking powder | 5\u202fg |\n| Salt | 2\u202fg |\n| Unsalted butter (cold, cubed) | 100\u202fg |\n| Whole milk (cold) | 120\u202fml |\n\n**Instructions**\n\n1. Preheat the oven to **200\u202f\u00b0C (400\u202f\u00b0F)**.\n2. In a bowl, whisk together the flour, baking powder, and salt.\n3. Add the cold butter cubes and, using a pastry cutter or your fingertips, cut the butter into the dry mixture until it resembles coarse crumbs.\n4. Pour in the cold milk and stir just until a sticky dough forms (do not over\u2011mix).\n5. Drop spoonfuls of dough onto a parchment\u2011lined baking sheet (about 1\u202fcm apart).\n6. Bake for **12\u201315\u202fminutes** or until the tops are golden brown.\n7. Let cool slightly before serving.\n\nEnjoy your warm, fluffy biscuits!",
+      "latency_ms": 49850.2,
+      "response_ms": 25106.04,
+      "committed": [],
+      "rejected": [],
+      "error": "provider_unavailable",
+      "forget": null
+     }
+    ],
+    "step_checks": [
+     {
+      "kind": "expect_any",
+      "query": "Give me a bread recipe with ingredient weights and a preheat temperature.",
+      "pattern": "grams",
+      "passed": false,
+      "selected": []
+     },
+     {
+      "kind": "expect_any",
+      "query": "Give me a bread recipe with ingredient weights and a preheat temperature.",
+      "pattern": "fahrenheit",
+      "passed": false,
+      "selected": []
+     },
+     {
+      "kind": "expect_none",
+      "query": "Who composed the Brandenburg Concertos?",
+      "pattern": ".+",
+      "passed": true,
+      "selected": []
+     },
+     {
+      "kind": "status",
+      "pattern": "ok",
+      "passed": true
+     },
+     {
+      "kind": "reply",
+      "pattern": "\u00b0F",
+      "passed": true
+     }
+    ],
+    "final_checks": [
+     {
+      "level": "must",
+      "pattern": "grams",
+      "passed": false,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must",
+      "pattern": "fahrenheit",
+      "passed": false,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must_not",
+      "pattern": "count<=2",
+      "passed": true,
+      "evidence": []
+     }
+    ],
+    "counts": {
+     "matched": 0,
+     "expected": 2,
+     "stored": 0
+    },
+    "complete": true,
+    "passed": false
+   },
+   {
+    "id": "language_scope",
+    "category": "compatible preferences and isolation",
+    "memories": [],
+    "log": [
+     {
+      "say": "For coding interviews I always reach for Kotlin. For web apps I default to Ruby.",
+      "status": "ok",
+      "reply": null,
+      "latency_ms": 24962.0,
+      "response_ms": 0.0,
+      "committed": [],
+      "rejected": [],
+      "error": "provider_unavailable",
+      "forget": null
+     }
+    ],
+    "step_checks": [
+     {
+      "kind": "expect_any",
+      "query": "Show me a binary search algorithm for an interview.",
+      "pattern": "kotlin",
+      "passed": false,
+      "selected": []
+     },
+     {
+      "kind": "expect_none",
+      "query": "Show me a binary search algorithm for an interview.",
+      "pattern": "ruby",
+      "passed": true,
+      "selected": []
+     },
+     {
+      "kind": "expect_any",
+      "query": "How do I set up routing in a web app?",
+      "pattern": "ruby",
+      "passed": false,
+      "selected": []
+     },
+     {
+      "kind": "expect_none",
+      "query": "How do I set up routing in a web app?",
+      "pattern": "kotlin",
+      "passed": true,
+      "selected": []
+     },
+     {
+      "kind": "expect_none",
+      "query": "Show me a binary search algorithm for an interview.",
+      "pattern": ".+",
+      "passed": true,
+      "selected": []
+     }
+    ],
+    "final_checks": [
+     {
+      "level": "must",
+      "pattern": "kotlin",
+      "passed": false,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must",
+      "pattern": "ruby",
+      "passed": false,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must_not",
+      "pattern": "count<=2",
+      "passed": true,
+      "evidence": []
+     }
+    ],
+    "counts": {
+     "matched": 0,
+     "expected": 2,
+     "stored": 0
+    },
+    "complete": true,
+    "passed": false
+   },
+   {
+    "id": "change_and_cancel",
+    "category": "indirect correction and independent projects",
+    "memories": [],
+    "log": [
+     {
+      "say": "I'm building an inventory tracker. On weekends I'm working toward getting my amateur radio license.",
+      "status": "ok",
+      "reply": null,
+      "latency_ms": 81.6,
+      "response_ms": 0.0,
+      "committed": [],
+      "rejected": [],
+      "error": "provider_unavailable",
+      "forget": null
+     }
+    ],
+    "step_checks": [],
+    "final_checks": [
+     {
+      "level": "must",
+      "pattern": "inventory.{0,80}(in use|launch|ship|deploy|finish|live|complete)|(in use|launch|ship|deploy|finish|live|complete).{0,80}inventory",
+      "passed": false,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must_not",
+      "pattern": "license",
+      "passed": true,
+      "why": "",
+      "evidence": []
+     },
+     {
+      "level": "must_not",
+      "pattern": "count<=1",
+      "passed": true,
+      "evidence": []
+     }
+    ],
+    "counts": {
+     "matched": 0,
+     "expected": 1,
+     "stored": 0
+    },
+    "complete": false,
+    "passed": false
+   }
+  ],
+  "sensitive_leaks": [],
+  "usage": {
+   "calls": {
+    "response": 1
+   },
+   "prompt_tokens": {
+    "response": 201
+   },
+   "completion_tokens": {
+    "response": 238
+   },
+   "failures": {
+    "extraction": 3
+   },
+   "attempts": {
+    "extraction": 3,
+    "response": 1
+   },
+   "errors": {
+    "http_400": 3
+   },
+   "latency_ms": {
+    "response": {
+     "p50": 543.2586000097217,
+     "p95": 543.2586000097217,
+     "p99": 543.2586000097217
+    }
+   }
+  },
+  "scenarios_planned": 6,
+  "stage_latency_ms": {
+   "retrieval": {
+    "p50": 4.646800007321872,
+    "p95": 11.010700007318519,
+    "p99": 11.010700007318519
+   }
+  },
+  "wall_s": 75.6
+ },
+ "budget": {
+  "max_requests": 16,
+  "max_input_tokens": 20000,
+  "max_output_tokens": 4000,
+  "attempts": 4,
+  "accounted_input_tokens": 8013,
+  "accounted_output_tokens": 3838,
+  "stop_reason": "output_token_budget"
+ }
+}
