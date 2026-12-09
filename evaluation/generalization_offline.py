@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import tempfile
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -37,7 +38,7 @@ def _targeted(root, embedder):
     def complete_search_forget(messages):
         return {"scope": "group", "targets": [
             line.split(":", 1)[0] for line in messages[-1]["content"].splitlines()
-            if line.startswith("F") and "job search" in line.lower()
+            if line.startswith("F") and "job search" in line.lower().replace("_", " ")
         ]}
 
     fixtures = [
@@ -165,6 +166,8 @@ def main():
         with patch.object(run_eval, "_services", return_value=svc):
             dataset = run_eval.run_dataset(control, Path(tmp))
     report = {
+        "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "embedding_model": embedder.name,
         "dataset_no_learning": dataset,
         "historical_snapshot_retrieval": _historical_retrieval(run_eval.ROOT, args.dataset, embedder),
         "scripted_targeted": _targeted(run_eval.ROOT, embedder),
