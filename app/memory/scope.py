@@ -76,6 +76,15 @@ def validate_applies_when(
         return text, "explicit"
     if is_unconditional_scope(text):
         return "", "invalid_unconditional_scope"
+    # Strip conversational meta-chatter prefixes that dilute scope embeddings without adding conditionality.
+    text = re.sub(
+        r"^(?:when\s+)?(?:discussing|talking\s+about|asking\s+about)\s+(?:the\s+)?",
+        "",
+        text,
+        flags=re.I,
+    ).strip()
+    if not text:
+        return "", "degenerate_scope"
     norm_s = normalize(text)
     if not content_stems(text) or norm_s in (normalize(value), normalize(evidence)):
         return "", "degenerate_scope"

@@ -42,6 +42,19 @@ _COMPLETION = re.compile(
     r"\b(?:finished|completed|shipped|launched|delivered|wrapped up|published|graduated(?:\s+from)?)\b",
     re.I,
 )
+_LIFECYCLE_EOL = re.compile(
+    r"\b(?:deprecat(?:ed|ing)|decommission(?:ed|ing)|sunset(?:ted|ting)?|retired|archived)\b",
+    re.I,
+)
+_EOL_BASE = {
+    "deprecating": "deprecated",
+    "decommissioning": "decommissioned",
+    "sunset": "sunset",
+    "sunsetting": "sunset",
+    "sunsetted": "sunset",
+    "retiring": "retired",
+    "archiving": "archived",
+}
 _RETRACTION = re.compile(
     r"\b(?:no longer|used to|cancelled|canceled|quit|dropped|abandoned|discontinued|"
     r"gave up|ended|done with|off the table|off the cards|fell through|"
@@ -323,38 +336,50 @@ def _resolve_validated_scope(
     return valid_scope, status
 
 
-def _repair_completion_to_update(
+def _repair_lifecycle_to_update(
     target: MemoryRecord,
     p: Proposal,
     evidence_clause: str,
 ) -> Optional[Proposal]:
-    """Repair a project/goal completion misclassified as invalidate into a grounded state update."""
-    m = _COMPLETION.search(evidence_clause)
-    if m is None:
+    """Repair a completion or EOL transition misclassified as invalidate into a state update."""
+    comp = _COMPLETION.search(evidence_clause)
+    eol = None if comp else _LIFECYCLE_EOL.search(evidence_clause)
+    if comp is None and eol is None:
         return None
-    verb = m.group(0).lower().split()[0]
-    if verb in ("graduated",):
+    raw_verb = (comp or eol).group(0).lower().split()[0]  # type: ignore[union-attr]
+    if raw_verb in ("graduated",):
         return None
+    verb = _EOL_BASE.get(raw_verb, raw_verb)
     old_val = target.value.strip()
     new_val = ""
-    if _ONGOING_AUX.search(old_val):
-        def _rep_aux(match: re.Match) -> str:
-            gerund = match.group(2).lower()
-            if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
-                return verb
-            return f"{verb} {gerund}"
-        new_val = _ONGOING_AUX.sub(_rep_aux, old_val, count=1)
-    elif _ONGOING_HEAD.search(old_val):
-        def _rep_head(match: re.Match) -> str:
-            gerund = match.group(1).lower()
-            if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
-                return verb.capitalize()
-            return f"{verb.capitalize()} {gerund}"
-        new_val = _ONGOING_HEAD.sub(_rep_head, old_val, count=1)
-    elif p.value.strip() and _COMPLETION.search(p.value) and (
-        _entity_stems(p.value) & _entity_stems(target.value)
-    ) and not (_entity_stems(p.value) - _entity_stems(f"{target.value} {evidence_clause} {verb}")):
-        new_val = p.value.strip()
+    if comp is not None:
+        if _ONGOING_AUX.search(old_val):
+            def _rep_aux(match: re.Match) -> str:
+                gerund = match.group(2).lower()
+                if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
+                    return verb
+                return f"{verb} {gerund}"
+            new_val = _ONGOING_AUX.sub(_rep_aux, old_val, count=1)
+        elif _ONGOING_HEAD.search(old_val):
+            def _rep_head(match: re.Match) -> str:
+                gerund = match.group(1).lower()
+                if verb in ("shipped", "launched", "delivered", "published") and gerund in ("building", "developing", "creating", "implementing"):
+                    return verb.capitalize()
+                return f"{verb.capitalize()} {gerund}"
+            new_val = _ONGOING_HEAD.sub(_rep_head, old_val, count=1)
+        elif p.value.strip() and _COMPLETION.search(p.value) and (
+            _entity_stems(p.value) & _entity_stems(target.value)
+        ) and not (_entity_stems(p.value) - _entity_stems(f"{target.value} {evidence_clause} {verb}")):
+            new_val = p.value.strip()
+    else:
+        if p.value.strip() and _LIFECYCLE_EOL.search(p.value) and (
+            _entity_stems(p.value) & _entity_stems(target.value)
+        ) and not (_entity_stems(p.value) - _entity_stems(f"{target.value} {evidence_clause} {verb}")):
+            new_val = p.value.strip()
+        else:
+            cleaned = re.sub(r"\s*\(status:\s*[^)]+\)\.?\s*$", "", old_val).rstrip(". ")
+            if cleaned:
+                new_val = f"{cleaned} (status: {verb})."
 
     if not new_val or new_val == old_val:
         return None
@@ -363,8 +388,11 @@ def _repair_completion_to_update(
         "key": target.canonical_key,
         "value": new_val,
         "kind": target.category,
-        "reason": "repaired_completion_update",
+        "reason": "repaired_completion_update" if comp else "repaired_lifecycle_update",
     })
+
+
+_repair_completion_to_update = _repair_lifecycle_to_update
 
 
 def plan_operations(
@@ -434,23 +462,24 @@ def plan_operations(
                 plan.reject(p, "unconfirmed_invalidation")
                 continue
             is_completion = bool(_COMPLETION.search(evidence_clause))
+            is_eol = bool(_LIFECYCLE_EOL.search(evidence_clause))
             is_retraction = bool(_RETRACTION.search(evidence_clause))
-            if is_retraction and not is_completion:
+            if is_retraction and not is_completion and not is_eol:
                 if _REPLACEMENT_CUE.search(evidence_clause):
                     plan.reject(p, "replacement_requires_update")
                     continue
                 claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
                 plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
                 continue
-            if is_completion:
+            if is_completion or is_eol:
                 is_temp = target.expires_at is not None or target.metadata.get("durability") == "temporary"  # type: ignore[union-attr]
                 if is_temp:
                     claimed_targets.add(target.memory_id)  # type: ignore[union-attr]
                     plan.ops.append(PlannedOp(OperationType.DELETE, None, target.memory_id, target.revision, "invalidate"))  # type: ignore[union-attr]
                     continue
-                repaired = _repair_completion_to_update(target, p, evidence_clause)  # type: ignore[arg-type]
+                repaired = _repair_lifecycle_to_update(target, p, evidence_clause)  # type: ignore[arg-type]
                 if repaired is None:
-                    plan.reject(p, "completion_requires_update")
+                    plan.reject(p, "completion_requires_update" if is_completion else "unconfirmed_invalidation")
                     continue
                 p = repaired
             else:

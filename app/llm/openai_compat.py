@@ -165,7 +165,12 @@ class OpenAICompatibleProvider:
                             if reserved is not None:
                                 self.budget.mark_unknown_usage(reserved)
                         self.usage.record(
-                            purpose, prompt, billed_completion, (time.perf_counter() - t0) * 1000, reasoning=reasoning
+                            purpose,
+                            prompt,
+                            billed_completion,
+                            (time.perf_counter() - t0) * 1000,
+                            reasoning=reasoning,
+                            resolved_model=str(data.get("model") or ""),
                         )
                         choice = data["choices"][0]
                         content = choice["message"].get("content")

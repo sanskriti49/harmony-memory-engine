@@ -107,6 +107,41 @@ def _stage_token_summary(usage_snap: dict[str, Any], input_rate: float, output_r
 
 
 _OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+_TRUSTED_ID_COLS = frozenset({
+    "memory_id", "thread_id", "message_id", "job_id", "trace_id",
+    "checkpoint_id", "parent_checkpoint_id", "task_id",
+})
+
+
+def _strip_trusted_uuids(
+    table: str,
+    col: str,
+    text: str,
+    row_map: dict[str, Any],
+) -> str:
+    """Exempt only generated system identifiers (never free-form values or prose)."""
+    if col in _TRUSTED_ID_COLS:
+        return _OPAQUE_UUID.sub("", text)
+    if table == "memories" and col == "metadata_json":
+        try:
+            meta = json.loads(text)
+        except Exception:
+            return text
+        if isinstance(meta, dict) and isinstance(meta.get("provenance"), list):
+            meta = dict(meta, provenance=[
+                "" if (isinstance(m, str) and _OPAQUE_UUID.fullmatch(m)) else m
+                for m in meta["provenance"]
+            ])
+            return json.dumps(meta, sort_keys=True)
+        return text
+    if table in ("checkpoints", "writes"):
+        cleaned = text
+        for id_col in ("checkpoint_id", "parent_checkpoint_id", "thread_id", "task_id"):
+            val = row_map.get(id_col)
+            if isinstance(val, str) and val:
+                cleaned = cleaned.replace(val, "")
+        return cleaned
+    return text
 
 
 def _scan_sqlite_text(db_path: Path, tokens_to_check: list[str], *, user_id: str | None = None) -> list[dict]:
@@ -126,11 +161,12 @@ def _scan_sqlite_text(db_path: Path, tokens_to_check: list[str], *, user_id: str
                 query += " WHERE user_id = ?"
                 params = (user_id,)
             for row in conn.execute(query, params).fetchall():
-                for col, val in zip(cols, row):
+                row_map = dict(zip(cols, row))
+                for col, val in row_map.items():
                     if val is None or table == "messages":
                         continue
                     text = val.decode("utf-8", errors="ignore") if isinstance(val, bytes) else str(val)
-                    stripped = _OPAQUE_UUID.sub("", text)
+                    stripped = _strip_trusted_uuids(table, col, text, row_map)
                     if rx and (m := rx.search(stripped)):
                         hits.append({"db": db_path.name, "table": table, "column": col, "match": m.group(0)})
                     cats = lexicon_categories(stripped) if table in ("memories", "checkpoints", "writes", "traces", "jobs") else []

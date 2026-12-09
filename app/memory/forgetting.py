@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.llm.base import LLMError, LLMProvider, structured_call
 from app.memory.contracts import MemoryRecord
+from app.memory.embeddings import valid_content_vectors
 from app.memory.text import normalize, overlap
 
 CANDIDATE_MIN = 0.42
@@ -50,10 +51,13 @@ _RESOLVER_PROMPT = """Resolve the user's deletion request against the candidate 
 Return JSON {"scope": ..., "targets": ["F1", ...]}."""
 
 def _score(engine, phrase: str, records: list[MemoryRecord]) -> list[tuple[float, MemoryRecord]]:
+    if not records:
+        return []
     q = engine.embedder.embed([phrase])[0]
+    vecs = valid_content_vectors(engine.embedder, records)
     out = []
     for r in records:
-        sem = float(np.dot(q, np.asarray(r.embedding))) if r.embedding and len(r.embedding) == len(q) else 0.0
+        sem = float(np.dot(q, vecs[r.memory_id]))
         lex = overlap(phrase, f"{r.canonical_key.replace('.', ' ').replace('_', ' ')} {r.value}")
         out.append((max(sem, 0.0) + 0.35 * lex, r))
     return sorted(out, key=lambda x: x[0], reverse=True)

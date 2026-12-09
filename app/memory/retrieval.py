@@ -176,13 +176,17 @@ def retrieve(
                 and (not is_project or own_task or sem_a >= 0.38)
             ):
                 reasons.append("applicability_corroborated")
-        elif content_score >= RELEVANCE_THRESHOLD and (sem_c >= CONTENT_FLOOR or lex >= 0.25):
-            if r.category not in _PROJECT_KINDS and not r.canonical_key.startswith(("project.", "goal.")):
-                reasons.append("content_match")
-            elif own_task or (q_stems[0] & k_stems & v_stems):
-                # Broad subject similarity alone rarely justifies mentioning the
-                # user's project. Look for ownership or a slot/entity reference.
-                reasons.append("content_match")
+        elif content_score >= RELEVANCE_THRESHOLD:
+            is_project = r.category in _PROJECT_KINDS or r.canonical_key.startswith(("project.", "goal."))
+            # Unscoped personal queries ("where I live", "our workshop") legitimately surface
+            # relevant non-project memories at a moderate content floor, while non-personal
+            # trivia keeps strict CONTENT_FLOOR protection against intrusive personalization.
+            unscoped_floor = 0.415 if (own_task and not is_project) else CONTENT_FLOOR
+            if sem_c >= unscoped_floor or lex >= 0.25:
+                if not is_project or own_task or (q_stems[0] & k_stems & v_stems):
+                    # Broad subject similarity alone rarely justifies mentioning the
+                    # user's project. Look for ownership or a slot/entity reference.
+                    reasons.append("content_match")
         final = max(scope_score, dual_score) if scope else content_score
         scored.append(Selected(
             memory=r, score=final, reasons=reasons,
@@ -210,8 +214,10 @@ def retrieve(
         if len(fam_items) == 1:
             topical_dedup.extend(fam_items)
             continue
+        # Exclude shared p0.p1 family prefix from stems so orthogonal sub-attributes
+        # (e.g. conductivity vs acidity) are not inflated into false competition.
         fam_stems = [
-            (s, content_stems(f"{s.memory.value} {key_phrase(s.memory.canonical_key)}") - _PREF_FILLER)
+            (s, (content_stems(s.memory.value) | content_stems(" ".join(s.memory.canonical_key.split(".")[2:]))) - _PREF_FILLER)
             for s in fam_items
         ]
         # Rank candidates by combined scope+dual strength, keeping any preference that
@@ -220,6 +226,7 @@ def retrieve(
         selected_fam: list[tuple[Selected, set[str]]] = []
         for cand, c_stems in fam_stems:
             competes = False
+            cand_scope = cand.scores["semantic_applies"] + LEXICAL_WEIGHT * cand.scores["scope_lexical"]
             for best, b_stems in selected_fam:
                 # Siblings with high non-generic stem overlap and different scopes compete;
                 # orthogonal attributes (grams vs Celsius, aisle vs nonstop) co-exist.
@@ -228,7 +235,9 @@ def retrieve(
                 cand_dims = measurement_dimensions(cand.memory.canonical_key, cand.memory.value)
                 best_dims = measurement_dimensions(best.memory.canonical_key, best.memory.value)
                 distinct_dims = bool(cand_dims and best_dims and not (cand_dims & best_dims))
-                if not distinct_dims and shared_ratio >= 0.35 and (best.score - cand.score >= SIBLING_MARGIN):
+                best_scope = best.scores["semantic_applies"] + LEXICAL_WEIGHT * best.scores["scope_lexical"]
+                scope_beats = best_scope - cand_scope >= SIBLING_MARGIN and best.scores["semantic_applies"] > cand.scores["semantic_applies"]
+                if not distinct_dims and shared_ratio >= 0.35 and (best.score - cand.score >= SIBLING_MARGIN or scope_beats):
                     competes = True
                     break
             if not competes:
