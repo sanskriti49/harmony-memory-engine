@@ -116,9 +116,10 @@ Text inference is documented on the providers' free tiers, subject to account av
   - `Settings` accepts `GEMINI_API_KEY` and `GOOGLE_API_KEY` from `.env` in addition to process environment variables.
   - Bumped `max_tokens` headroom for `adjudicate` (300 → 500) and `forget_resolve` (200 → 400) because Gemini `max_tokens` (`maxOutputTokens`) bounds thinking + output tokens combined.
 - **Proposed bounded two-request smoke test** (`scripts/smoke_gemini.py`):
-  - Requires `--authorize-inference`, `max_retries=0`, `validation_retries=0`, `RequestBudget(max_requests=2, max_input_tokens=4000, max_output_tokens=2000)`.
+  - Requires `--authorize-inference`, `max_retries=0`, `validation_retries=0`, `RequestBudget(max_requests=2, max_input_tokens=8000, max_output_tokens=2500)` (sized for `RequestBudget`'s byte-based pre-call reservation of ~3,800 bytes/request; expected actual usage remains ~2,200 input + ~250–400 output/thinking tokens).
   - Request 1 extracts city + distance-unit memories; Request 2 updates the city memory in-place (`revision: 1 -> 2`).
-  - **Remaining limitations**: No live Gemini HTTP call has been executed yet (awaiting approval); custom `temperature` is ignored by Gemini 3.5 Flash-Lite per official docs; free-tier requests may be logged by Google for product improvement and have project-specific AI Studio RPM/RPD caps.
+  - **Smoke attempt #1 (`gemini-3.5-flash-lite`, `f47e06b`)**: Made 1 HTTP request (0 retries); returned `HTTP 503` (`provider_unavailable`), and the byte-based `input_token_budget` (4,000 at the time) blocked attempt 2 before transmission. No memories were mutated, and `401`/`400`/`404` did not occur. Raised the smoke pre-reservation ceiling to `8000` input / `2500` output tokens.
+  - **Remaining limitations**: No successful live Gemini completion has been recorded yet; custom `temperature` is ignored by Gemini 3.5 Flash-Lite per official docs; free-tier requests may be logged by Google for product improvement and have project-specific AI Studio RPM/RPD caps.
 
 ## Git and submission records
 

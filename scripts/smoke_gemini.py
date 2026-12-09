@@ -28,8 +28,8 @@ def run_gemini_smoke(
     model: str = DEFAULT_GEMINI_MODEL,
     authorize_inference: bool = False,
     max_requests: int = 2,
-    max_input_tokens: int = 4000,
-    max_output_tokens: int = 2000,
+    max_input_tokens: int = 8000,
+    max_output_tokens: int = 2500,
     llm=None,
 ) -> dict:
     """Run two bounded calls: (1) extract initial memories, (2) reconcile an update."""
