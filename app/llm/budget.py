@@ -138,9 +138,13 @@ class RequestBudget:
                     self.stop_reason = "cost_budget"
             if self.stop_reason:
                 raise LLMUnavailableError(self.stop_reason)
-            wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
-            if wait > 0:
-                time.sleep(wait)
+            if self.min_interval_s > 0:
+                while True:
+                    wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
+                    if wait <= 0:
+                        break
+                    # Add tiny timer-tick slack on OSes (e.g. Windows 15.6ms timer) so observed_min_gap_s >= min_interval_s.
+                    time.sleep(wait + 0.005)
             self._last_request_at = time.monotonic()
             self._start_times.append(self._last_request_at)
             rid = f"res_{self.attempts + 1:04d}_{uuid.uuid4().hex[:8]}"

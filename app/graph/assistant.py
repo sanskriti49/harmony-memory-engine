@@ -269,7 +269,10 @@ def privacy_validate(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     kept, rejected = [], []
     for p in batch.proposals:
         if p.action in ("add", "update"):
-            d = check_persistable([p.key, p.value, p.applies_when], p.sensitive)
+            d = check_persistable(
+                [p.key, p.value, p.applies_when, p.task_ref.replace("_", " ").replace(".", " ")],
+                p.sensitive,
+            )
             if not d.allowed:
                 rejected.append({"action": p.action, "reason": d.reason})
                 continue
@@ -360,7 +363,7 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     msgs.append({"role": "user", "content": c.text})
     started = time.perf_counter()
     try:
-        reply = c.llm.complete(msgs, purpose="response", max_tokens=700, temperature=0.3, model=c.response_model)
+        reply = c.llm.complete(msgs, purpose="response", max_tokens=900, temperature=0.3, model=c.response_model)
         c.scratch["memory_prompt_chars"] = len(block) + len(note)
     except LLMError:
         reply = "Sorry, I couldn't generate a reply just now. Please try again."
@@ -493,7 +496,8 @@ class TurnResult:
 def sqlite_checkpointer(path: str):
     from langgraph.checkpoint.sqlite import SqliteSaver
 
-    conn = sqlite3.connect(path, check_same_thread=False)
+    conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
+    conn.execute("PRAGMA busy_timeout = 10000;")
     return SqliteSaver(conn)
 
 

@@ -42,7 +42,7 @@ SCOPE_FLOOR = 0.33
 DUAL_THRESHOLD = 0.40
 DUAL_SCOPE_FLOOR = 0.23
 DUAL_CONTENT_FLOOR = 0.25
-SIBLING_MARGIN = 0.03
+SIBLING_MARGIN = 0.02
 LEXICAL_WEIGHT = 0.15
 MAX_TOPICAL = 5
 MAX_STANDING = 3
@@ -166,9 +166,15 @@ def retrieve(
         elif scope:
             # Declared scopes are requirements. Content corroboration only assists when
             # applies_when independently clears a safety floor above unrelated topic noise.
+            is_project = r.category in _PROJECT_KINDS or r.canonical_key.startswith(("project.", "goal."))
             if scope_score >= SCOPE_THRESHOLD and sem_a >= SCOPE_FLOOR:
                 reasons.append("applicability_match")
-            elif dual_score >= DUAL_THRESHOLD and sem_a >= DUAL_SCOPE_FLOOR and sem_c >= DUAL_CONTENT_FLOOR:
+            elif (
+                dual_score >= DUAL_THRESHOLD
+                and sem_a >= DUAL_SCOPE_FLOOR
+                and sem_c >= DUAL_CONTENT_FLOOR
+                and (not is_project or own_task or sem_a >= 0.38)
+            ):
                 reasons.append("applicability_corroborated")
         elif content_score >= RELEVANCE_THRESHOLD and (sem_c >= CONTENT_FLOOR or lex >= 0.25):
             if r.category not in _PROJECT_KINDS and not r.canonical_key.startswith(("project.", "goal.")):
@@ -188,8 +194,10 @@ def retrieve(
     standing = sorted((s for s in scored if "standing_communication_preference" in s.reasons),
                       key=lambda s: (s.score, s.memory.updated_at), reverse=True)[:MAX_STANDING]
     raw_topical = [s for s in scored if s.reasons and not is_standing(s.memory)]
-    # When multiple conditional preferences under one dotted family (e.g. a.b.*) pass
-    # threshold on the same turn, keep the sibling whose value best matches the query.
+    # Only disambiguate conditional preferences within the same dotted family when
+    # their values target the same underlying attribute/choice (e.g. metering variants)
+    # rather than orthogonal compatible preferences (e.g. flour units vs oven temperature).
+    _PREF_FILLER = frozenset({"user", "account", "owner", "prefe", "uses", "wants", "likes", "alway", "defau"})
     topical_dedup: list[Selected] = []
     by_pref_family: dict[str, list[Selected]] = {}
     for s in raw_topical:
@@ -201,17 +209,31 @@ def retrieve(
     for fam_items in by_pref_family.values():
         if len(fam_items) == 1:
             topical_dedup.extend(fam_items)
-        else:
-            fam_items.sort(
-                key=lambda s: (s.scores["semantic_content"] + LEXICAL_WEIGHT * s.scores["lexical"], s.score),
-                reverse=True,
-            )
-            best_c = fam_items[0].scores["semantic_content"] + LEXICAL_WEIGHT * fam_items[0].scores["lexical"]
-            topical_dedup.append(fam_items[0])
-            for other in fam_items[1:]:
-                other_c = other.scores["semantic_content"] + LEXICAL_WEIGHT * other.scores["lexical"]
-                if best_c - other_c < SIBLING_MARGIN:
-                    topical_dedup.append(other)
+            continue
+        fam_stems = [
+            (s, content_stems(f"{s.memory.value} {key_phrase(s.memory.canonical_key)}") - _PREF_FILLER)
+            for s in fam_items
+        ]
+        # Rank candidates by combined scope+dual strength, keeping any preference that
+        # does not collide on a shared attribute with a higher-scoring alternative.
+        fam_stems.sort(key=lambda item: (item[0].score, item[0].scores["semantic_content"]), reverse=True)
+        selected_fam: list[tuple[Selected, set[str]]] = []
+        for cand, c_stems in fam_stems:
+            competes = False
+            for best, b_stems in selected_fam:
+                # Siblings with high non-generic stem overlap and different scopes compete;
+                # orthogonal attributes (grams vs Celsius, aisle vs nonstop) co-exist.
+                denom = max(1, min(len(c_stems), len(b_stems)))
+                shared_ratio = len(c_stems & b_stems) / denom
+                cand_dims = measurement_dimensions(cand.memory.canonical_key, cand.memory.value)
+                best_dims = measurement_dimensions(best.memory.canonical_key, best.memory.value)
+                distinct_dims = bool(cand_dims and best_dims and not (cand_dims & best_dims))
+                if not distinct_dims and shared_ratio >= 0.35 and (best.score - cand.score >= SIBLING_MARGIN):
+                    competes = True
+                    break
+            if not competes:
+                selected_fam.append((cand, c_stems))
+                topical_dedup.append(cand)
     topical = sorted(topical_dedup, key=lambda s: (s.score, s.memory.updated_at), reverse=True)
 
     chosen: list[Selected] = []

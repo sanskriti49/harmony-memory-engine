@@ -25,7 +25,7 @@ from app.memory.contracts import (
 from app.memory.privacy import check_persistable
 
 
-_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.I)
+_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 
 class RepositoryError(Exception):
@@ -165,9 +165,15 @@ class SQLiteMemoryRepository:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), isolation_level=None)
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=30.0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA busy_timeout = 10000;")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA secure_delete = ON;")
             yield conn
@@ -189,6 +195,7 @@ class SQLiteMemoryRepository:
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
         with self.transaction() as conn:
             conn.execute(
                 """

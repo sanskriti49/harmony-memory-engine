@@ -264,7 +264,17 @@ class MemoryEngine:
         if batch.skipped_reason:
             return WriteReport(skipped_reason=batch.skipped_reason,
                                error="source_unavailable" if batch.skipped_reason == "source_unavailable" else None)
-        report = self.commit(batch, self.plan(batch))
+        with self.user_lock(user_id):
+            # Re-read current state under user_lock before planning/committing so concurrent
+            # writes or deletions for the same user cannot cause stale slot/revision races.
+            batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
+            current_by_id = {r.memory_id: r for r in batch.all_records}
+            batch.alias_map = {
+                alias: current_by_id[rec.memory_id]
+                for alias, rec in batch.alias_map.items()
+                if rec.memory_id in current_by_id
+            }
+            report = self._commit(batch, self.plan(batch), None)
         ms = (time.perf_counter() - t0) * 1000
         report.timings_ms["total"] = round(ms, 1)
         self._lat("write_pipeline_total", ms)

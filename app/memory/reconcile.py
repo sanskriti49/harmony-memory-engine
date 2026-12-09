@@ -27,7 +27,12 @@ from app.memory.scope import (
 )
 from app.memory.text import content_stems, is_grounded, normalize, tokens
 
-_ONE_REPLY = re.compile(r"\b(?:this|the next|your next) (?:answer|reply|response)(?: only)?\b|\bjust this once\b", re.I)
+_ONE_REPLY = re.compile(
+    r"\b(?:for|in)\s+(?:this(?:\s+next)?|the next|your next)\s+(?:answer|reply|response)(?:\s+only)?\b"
+    r"|\b(?:this(?:\s+next)?|the next)\s+(?:answer|reply|response)\s+only\b"
+    r"|\bjust this once\b",
+    re.I,
+)
 _HYPOTHETICAL = re.compile(r"\bif I (?:were|won|could|moved|had|ever)\b|\b(?:pretend|imagine) (?:I|we)\b", re.I)
 _VISIT = re.compile(r"\b(?:visiting|visited|on vacation|on holiday|on a trip|passing through)\b", re.I)
 _HOME = re.compile(r"\b(?:residence|home.city|home town|hometown|lives in|resides in)\b", re.I)
@@ -84,6 +89,80 @@ _SLOT_WORDS = content_stems(
     "active cancelled building changed completed done finished started working "
     "live lives residence moved using switched updated today week month year"
 )
+
+
+_ENTITY_PART = re.compile(
+    r"\b(?:[a-z0-9]+-[a-z0-9-]+|[a-z0-9]+_[a-z0-9_]+|[A-Z][a-zA-Z0-9]+(?:\s+[A-Z][a-zA-Z0-9]+)*)\b"
+)
+_GENERIC_ENTITY_TITLES = frozenset({
+    "The", "User", "Account", "Owner", "I", "Monday", "Tuesday", "Wednesday",
+    "Thursday", "Friday", "Saturday", "Sunday", "January", "February", "March",
+    "April", "May", "June", "July", "August", "September", "October",
+    "November", "December", "Spring", "Summer", "Autumn", "Fall", "Winter",
+    "Act", "Part", "Chapter", "Note", "Today", "Lives", "Works", "Prefers",
+    "Uses", "Owns", "Runs", "Builds", "Maintains", "Wants", "Restores", "Does",
+})
+_LIST_SEP = re.compile(r"(?:\s*,\s*|\s*;\s*|\s+and\s+|\s+&\s+)", re.I)
+
+
+def _named_entities(text: str) -> list[str]:
+    """Extract distinct entity spans only when separated as separate list items."""
+    clauses = _LIST_SEP.split(text)
+    if len(clauses) < 2:
+        return []
+    per_clause: list[str] = []
+    seen: set[str] = set()
+    for chunk in clauses:
+        for tok in _ENTITY_PART.findall(chunk):
+            if tok in _GENERIC_ENTITY_TITLES or tok.split()[0] in _GENERIC_ENTITY_TITLES and " " not in tok:
+                continue
+            low = tok.lower()
+            if low not in seen:
+                seen.add(low)
+                per_clause.append(tok)
+                break
+    return per_clause
+
+
+def _guard_composite_partial_update(
+    p: Proposal,
+    target: MemoryRecord,
+    evidence_clause: str,
+) -> tuple[Optional[Proposal], Optional[str]]:
+    """Prevent an update from silently dropping untouched co-entities or transitioned siblings."""
+    target_entities = _named_entities(target.value)
+    if len(target_entities) < 2 or _REPLACEMENT_CUE.search(evidence_clause):
+        return p, None
+    ev_low = evidence_clause.lower()
+    val_low = p.value.lower()
+    # 1. Never allow an update touching only one entity to erase an unmentioned sibling.
+    erased_untouched = [
+        ent for ent in target_entities
+        if ent.lower() not in ev_low and ent.lower() not in val_low
+    ]
+    if erased_untouched:
+        return None, "partial_update_erases_sibling"
+
+    # 2. When a composite record drops the transitioned entity mentioned in evidence
+    # (e.g. "deprecated ledger-audit" updated to only "maintains ledger-sync"), retain its
+    # transitioned state explicitly rather than wiping its history.
+    dropped_transitioned = [
+        ent for ent in target_entities
+        if ent.lower() in ev_low and ent.lower() not in val_low
+    ]
+    if dropped_transitioned:
+        m = _RETRACTION.search(evidence_clause) or _COMPLETION.search(evidence_clause)
+        if not m:
+            m = re.search(r"\b(deprecated?|decommissioned?|retired?|archived?|paused?|completed?)\b", evidence_clause, re.I)
+        if m is None:
+            return None, "partial_update_drops_entity"
+        status_word = m.group(0).lower().split()[0]
+        if status_word.endswith("e") and status_word in ("deprecate", "retire", "archive", "pause", "complete"):
+            status_word = status_word + "d"
+        suffix = "; ".join(f"{ent} is {status_word}" for ent in dropped_transitioned)
+        base = p.value.strip().rstrip(".")
+        return p.model_copy(update={"value": f"{base}; {suffix}."}), None
+    return p, None
 
 
 def _entity_stems(text: str) -> set[str]:
@@ -344,6 +423,12 @@ def plan_operations(
             if target.memory_id in claimed_targets:
                 plan.reject(p, "duplicate_target")
                 continue
+            if p.action == "update":
+                updated_p, partial_err = _guard_composite_partial_update(p, target, evidence_clause)
+                if partial_err is not None or updated_p is None:
+                    plan.reject(p, partial_err or "partial_update_rejected")
+                    continue
+                p = updated_p
         if p.action == "invalidate":
             if p.sensitive or _NEGATED_LIFECYCLE.search(evidence_clause):
                 plan.reject(p, "unconfirmed_invalidation")
@@ -399,7 +484,7 @@ def plan_operations(
         if exp_err:
             plan.reject(p, exp_err)
             continue
-        if _ONE_REPLY.search(evidence_clause):
+        if _ONE_REPLY.search(evidence_clause) or _ONE_REPLY.search(p.value):
             plan.reject(p, "one_time")
             continue
         if _IMMEDIATE_REQUEST.search(evidence_clause.strip()) and not _ENDURING_INTENT.search(evidence_clause):

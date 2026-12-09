@@ -106,7 +106,7 @@ def _stage_token_summary(usage_snap: dict[str, Any], input_rate: float, output_r
     }
 
 
-_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.I)
+_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 
 def _scan_sqlite_text(db_path: Path, tokens_to_check: list[str], *, user_id: str | None = None) -> list[dict]:

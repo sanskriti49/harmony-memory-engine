@@ -4,9 +4,15 @@ reply-override suppression, group forgetting, and grounded task_ref linkage."""
 from __future__ import annotations
 
 import os
+import sqlite3
+import time
 from datetime import datetime, timezone
 
+from app.llm.budget import RequestBudget
+from app.memory.contracts import MemoryCandidate
 from app.memory.embeddings import SentenceTransformerEmbedder
+from app.memory.scope import scope_embedding_text
+from evaluation.live_generalization_eval import _scan_sqlite_text
 from tests.conftest import extraction, prop
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -254,5 +260,139 @@ def test_task_ref_grounding_privacy_and_selective_job_search_forgetting(make_ser
         assert "goal.job_search" not in kept
         assert "professional.portfolio.tagline" not in kept
         assert {"professional.experience.backend_engineering", "residence.city", "stationery.notebook"} <= kept
+
+        # Similar task_ref names must not cross-delete unrelated goals
+        _say(svc, "Planning job_training next quarter.",
+             prop(key="goal.training", kind="goal", value="The user plans job_training next quarter.",
+                  task_ref="job_training", evidence="job_training next quarter"))
+        _say(svc, "Looking for job_search networking events.",
+             prop(key="goal.search2", kind="goal", value="The user attends job_search events.",
+                  task_ref="job_search", evidence="job_search networking events"))
+        _say(svc, "Forget my job_search events.",
+             forget_out=lambda msgs: {"scope": "specific", "targets": [
+                 line.split(":", 1)[0] for line in msgs[-1]["content"].splitlines()
+                 if "goal.search2" in line
+             ]})
+        assert "goal.training" in {m.canonical_key for m in svc.engine.list_memories("u")}
     finally:
         svc.close()
+
+
+def test_compatible_prefix_prefs_not_suppressed_and_pass1_metering_fixed(make_services):
+    emb = SentenceTransformerEmbedder("all-MiniLM-L6-v2")
+    svc = make_services(embedder=emb)
+    try:
+        now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        for k, c, aw, val in [
+            ("baking.prefer.grams", "preference", "measuring dry flour or solid baking ingredients", "The user prefers grams for dry baking ingredients."),
+            ("baking.prefer.celsius", "preference", "setting oven baking temperature", "The user prefers Celsius for oven temperatures."),
+            ("photography.metering.architectural", "preference", "shooting architectural exteriors", "Uses Matrix metering when shooting architectural exteriors"),
+            ("photography.metering.street", "preference", "when shooting street candids", "Uses Center-Weighted metering when shooting street candids"),
+            ("project.writing.novel", "project", "when discussing writing or sci-fi", "The user is writing a sci-fi novel."),
+        ]:
+            vecs = emb.embed([val, scope_embedding_text(k, aw)])
+            svc.repo.create_memory("u", MemoryCandidate(
+                canonical_key=k, value=val, category=c, embedding=vecs[0].tolist(),
+                aux_embedding=vecs[1].tolist(), source_observed_at=now,
+                metadata={"applies_when": aw, "embedding_model": emb.name},
+            ), now=now)
+
+        # Orthogonal same-prefix baking preferences remain co-selectable
+        bake = {r.memory.canonical_key for r in svc.engine.retrieve(
+            "u", "Give me a sourdough recipe with flour weight in flour and oven baking temperature.", now=now
+        )}
+        assert {"baking.prefer.grams", "baking.prefer.celsius"} <= bake
+
+        # Competing metering preferences select street candids on Pass 1 query
+        market = {r.memory.canonical_key for r in svc.engine.retrieve(
+            "u", "Which metering setting fits capturing quick unposed portraits in a market?", now=now
+        )}
+        assert market == {"photography.metering.street"}
+
+        # Project ownership guard prevents unowned pure-topic classic novel false positive
+        assert svc.engine.retrieve("u", "Recommend a classic novel to read.", now=now) == []
+    finally:
+        svc.close()
+
+
+def test_one_reply_update_and_composite_partial_update_guards(svc):
+    t0 = _say(
+        svc,
+        "Reply with crisp two-sentence tips by default. I maintain two internal services: ledger-sync and ledger-audit.",
+        prop(key="communication.style", kind="communication_preference",
+             value="The user prefers crisp two-sentence tips by default.", applies_when="always",
+             evidence="crisp two-sentence tips by default"),
+        prop(key="work.internal_services", kind="fact",
+             value="The user maintains two internal services: ledger-sync and ledger-audit.",
+             applies_when="managing internal services",
+             evidence="maintain two internal services: ledger-sync and ledger-audit"),
+    )
+    # 1. One-reply override must NOT update persistent communication.style even if value embeds "for this reply only"
+    _say(
+        svc,
+        "In this next reply only, give me a detailed markdown comparison table.",
+        prop(action="update", target="communication.style", key="communication.style",
+             kind="communication_preference",
+             value="Wants a detailed markdown comparison table for this reply only.",
+             durability="temporary", applies_when="always",
+             evidence="give me a detailed markdown comparison table"),
+        thread=t0.thread_id,
+    )
+    # 2. Composite partial update dropping ledger-audit preserves deprecated status rather than erasing it
+    _say(
+        svc,
+        "We deprecated ledger-audit yesterday and decommissioned its queue workers.",
+        prop(action="update", target="work.internal_services", key="work.internal_services",
+             kind="fact", value="The user maintains one internal service named ledger-sync.",
+             evidence="deprecated ledger-audit yesterday"),
+        thread=t0.thread_id,
+    )
+    # 3. Partial update attempting to erase untouched sibling (ledger-sync) is rejected
+    _say(
+        svc,
+        "We rotated keys for ledger-audit today.",
+        prop(action="update", target="work.internal_services", key="work.internal_services",
+             kind="fact", value="The user rotated keys for ledger-audit.",
+             evidence="rotated keys for ledger-audit"),
+        thread=t0.thread_id,
+    )
+    mems = {m.canonical_key: m for m in svc.engine.list_memories("u")}
+    assert "crisp two-sentence" in mems["communication.style"].value.lower()
+    svc_val = mems["work.internal_services"].value.lower()
+    assert "ledger-sync" in svc_val
+    assert "ledger-audit is deprecated" in svc_val
+
+
+def test_checkpoint_uuid_scan_budget_interval_and_concurrent_plan_lock(make_services, tmp_path):
+    # Persistent SqliteSaver checkpoint IDs (UUIDv6) must not trigger false credentials hits
+    svc = make_services(persistent_checkpoints=True)
+    try:
+        res = _say(svc, "I restore maps.", prop(key="hobby", value="Restores maps", evidence="restore maps"))
+        ckpt_db = tmp_path / "m.db.ckpt"
+        hits = _scan_sqlite_text(ckpt_db, ["password"])
+        assert hits == []
+        assert res.status == "ok"
+    finally:
+        svc.close()
+
+    # Budget interval holds strictly >= min_interval_s even across rapid calls
+    b = RequestBudget(10, 10000, 10000, min_interval_s=0.05)
+    for _ in range(4):
+        r = b.reserve([{"role": "user", "content": "hi"}], 10)
+        b.settle(r, 5, 5)
+    assert b.snapshot()["observed_min_gap_s"] >= 0.05
+
+    # Concurrent deletion before plan/commit under user_lock blocks stale extraction
+    svc2 = make_services()
+    try:
+        tid = svc2.assistant.new_thread("u")
+        msg = svc2.engine.record_message("u", tid, "user", "I live in Rome.")
+        svc2.llm.add("extraction", extraction(prop(key="residence.city", value="Lives in Rome", evidence="live in Rome")))
+        b2 = svc2.engine.propose("u", tid, [msg["message_id"]])
+        svc2.repo.mark_message_no_store("u", msg["message_id"], redact=True)
+        plan2 = svc2.engine.plan(b2)
+        rep2 = svc2.engine.commit(b2, plan2)
+        assert rep2.committed == []
+        assert any(r["reason"] == "source_no_store" for r in rep2.rejected)
+    finally:
+        svc2.close()
