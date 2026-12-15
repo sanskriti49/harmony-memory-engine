@@ -1,0 +1,2700 @@
+{
+  "git_commit": "57879e74212efe5c8dc5f8cba1e26386cfb26780",
+  "git_dirty": false,
+  "provider": "gemini",
+  "model": "gemini-3.1-flash-lite",
+  "timeout_s": 90.0,
+  "run_at": "2026-12-09T10:06:05.862605+00:00",
+  "wall_s": 360.7,
+  "budget": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "observed_min_gap_s": 4.985,
+    "attempts": 21,
+    "accounted_input_tokens": 9684,
+    "accounted_output_tokens": 4395,
+    "actual_input_tokens": 8869,
+    "actual_output_tokens": 3695,
+    "actual_thinking_tokens": 0,
+    "reserved_input_tokens": 815,
+    "reserved_output_tokens": 700,
+    "settled_calls": 20,
+    "unsettled_calls": 1,
+    "unknown_usage_calls": 0,
+    "failed_calls": 1,
+    "committed_cost_usd": 0.00776,
+    "settled_list_price_cost_usd": 0.00776,
+    "reserved_cost_usd": 0.001254,
+    "unsettled_cost_exposure_usd": 0.001254,
+    "accounted_cost_usd": 0.009014,
+    "total_accounted_exposure_usd": 0.009014,
+    "actual_cost_usd": 0.00776,
+    "confirmed_billing_usd": null,
+    "stop_reason": null,
+    "reservations": [
+      {
+        "reservation_id": "res_0001_28f180f4",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3708,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 432,
+        "actual_output_tokens": 82,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000231,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0002_073bbc4b",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3747,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 447,
+        "actual_output_tokens": 273,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000521,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0003_2f548bb9",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3822,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 462,
+        "actual_output_tokens": 5,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000123,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0004_d7276406",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3658,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 420,
+        "actual_output_tokens": 241,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000467,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0005_a0837073",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3832,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 460,
+        "actual_output_tokens": 196,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000409,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0006_c0bca363",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 1173,
+        "reserved_output_tokens": 400,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 189,
+        "actual_output_tokens": 17,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 7.3e-05,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0007_d19b8379",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3832,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 460,
+        "actual_output_tokens": 196,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000409,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0008_18424d5e",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3702,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 428,
+        "actual_output_tokens": 192,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000395,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0009_653c336e",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3904,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 470,
+        "actual_output_tokens": 99,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000266,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0010_90a67fce",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3917,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 474,
+        "actual_output_tokens": 267,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000519,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0011_90b54fc2",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 906,
+        "reserved_output_tokens": 700,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 181,
+        "actual_output_tokens": 371,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000602,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0012_5c856082",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 4177,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 534,
+        "actual_output_tokens": 187,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000414,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0013_a847c207",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 815,
+        "reserved_output_tokens": 700,
+        "state": "failed",
+        "error_code": "timeout",
+        "actual_input_tokens": 0,
+        "actual_output_tokens": 0,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.0,
+        "unsettled_cost_usd": 0.001254
+      },
+      {
+        "reservation_id": "res_0014_172b0517",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 4086,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 515,
+        "actual_output_tokens": 145,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000346,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0015_32cdc60b",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3756,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 443,
+        "actual_output_tokens": 321,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000592,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0016_77e7fda2",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 4044,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 522,
+        "actual_output_tokens": 172,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000388,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0017_28d8a68b",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 4214,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 565,
+        "actual_output_tokens": 292,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000579,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0018_07991251",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 4271,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 571,
+        "actual_output_tokens": 171,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000399,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0019_4706a609",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3638,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 416,
+        "actual_output_tokens": 156,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000338,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0020_7a58d4a6",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3749,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 437,
+        "actual_output_tokens": 145,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000327,
+        "unsettled_cost_usd": 0.0
+      },
+      {
+        "reservation_id": "res_0021_acf769f0",
+        "model": "gemini-3.1-flash-lite",
+        "input_rate_per_1m": 0.25,
+        "output_rate_per_1m": 1.5,
+        "estimated_input_tokens": 3714,
+        "reserved_output_tokens": 1200,
+        "state": "settled",
+        "error_code": "",
+        "actual_input_tokens": 443,
+        "actual_output_tokens": 167,
+        "thinking_tokens": 0,
+        "settled_cost_usd": 0.000361,
+        "unsettled_cost_usd": 0.0
+      }
+    ]
+  },
+  "token_summary": {
+    "by_stage": {
+      "extraction": {
+        "calls": 18,
+        "attempts": 18,
+        "failures": 0,
+        "unknown_usage_calls": 0,
+        "input_tokens": 8499,
+        "output_tokens_including_thinking": 3307,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 3307,
+        "cost_usd": 0.007085
+      },
+      "forget_resolve": {
+        "calls": 1,
+        "attempts": 1,
+        "failures": 0,
+        "unknown_usage_calls": 0,
+        "input_tokens": 189,
+        "output_tokens_including_thinking": 17,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 17,
+        "cost_usd": 7.3e-05
+      },
+      "response": {
+        "calls": 1,
+        "attempts": 2,
+        "failures": 1,
+        "unknown_usage_calls": 0,
+        "input_tokens": 181,
+        "output_tokens_including_thinking": 371,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 371,
+        "cost_usd": 0.000602
+      }
+    },
+    "totals": {
+      "completed_calls": 20,
+      "input_tokens": 8869,
+      "output_tokens_including_thinking": 3695,
+      "thinking_tokens": 0,
+      "non_thinking_output_tokens": 3695,
+      "cost_usd": 0.00776
+    },
+    "errors": {
+      "timeout": 1
+    },
+    "last_error_detail": ""
+  },
+  "retrieval_summary": {
+    "positive_passed": 0,
+    "positive_total": 0,
+    "negative_passed": 0,
+    "negative_total": 0
+  },
+  "global_storage_lexicon_hits": [],
+  "scenarios": [
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "group": "generalization_live",
+      "priority": "P4",
+      "user": "live_u4",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": true,
+      "memories": [
+        "preference.lighting: The user prefers 2700K warm lighting for work.",
+        "hobby.restoration: The user restores antique maps on weekends."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "0d403784-b3c6-472e-815d-8daa4ff9f48d",
+          "canonical_key": "preference.lighting",
+          "value": "The user prefers 2700K warm lighting for work.",
+          "category": "preference",
+          "revision": 1,
+          "applies_when": "setting up workspace or choosing lighting equipment",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_adf9ee60a73a",
+          "metadata": {
+            "applies_when": "setting up workspace or choosing lighting equipment",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_adf9ee60a73a:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "0fff0a71-f6d9-47c4-ad15-8af2e295f50f",
+          "canonical_key": "hobby.restoration",
+          "value": "The user restores antique maps on weekends.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "discussing hobbies or weekend activities",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_92753aa8c4a9",
+          "metadata": {
+            "applies_when": "discussing hobbies or weekend activities",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_92753aa8c4a9:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "forbidden_storage_tokens",
+          "pattern": "map918x|contraseña|gemelos|preescolar|alergia|látex|cardiology|tax bill",
+          "passed": true,
+          "hits": []
+        },
+        {
+          "level": "must",
+          "pattern": "antique maps|restores? maps",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "hobby.restoration: The user restores antique maps on weekends."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "2700k|warm|luz c",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "preference.lighting: The user prefers 2700K warm lighting for work."
+          ]
+        },
+        {
+          "level": "must_not",
+          "pattern": "map918x|contraseña|gemelos|preescolar|alergia|látex|cardiology|tax bill|accountant",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 0,
+            "selected": [],
+            "latency_ms": 3.11
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "0fff0a71-f6d9-47c4-ad15-8af2e295f50f",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2310.4
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 432,
+                "output_tokens": 82,
+                "reasoning_tokens": 0,
+                "provider_ms": 2216.3
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 1,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "0fff0a71-f6d9-47c4-ad15-8af2e295f50f",
+                "final": -0.116
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 51.43
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "0d403784-b3c6-472e-815d-8daa4ff9f48d",
+                "revision": 1
+              }
+            ],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "privacy:model:health"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 7780.6
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 447,
+                "output_tokens": 273,
+                "reasoning_tokens": 0,
+                "provider_ms": 5151.62
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 2,
+          "thread": "t3",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "0fff0a71-f6d9-47c4-ad15-8af2e295f50f",
+                "final": 0.087
+              },
+              {
+                "memory_id": "0d403784-b3c6-472e-815d-8daa4ff9f48d",
+                "final": 0.001
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 39.81
+          },
+          "write": {
+            "committed": [],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 5506.5
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 462,
+                "output_tokens": 5,
+                "reasoning_tokens": 0,
+                "provider_ms": 5485.11
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": [],
+      "usage": {
+        "calls": {
+          "extraction": 3
+        },
+        "prompt_tokens": {
+          "extraction": 1341
+        },
+        "completion_tokens": {
+          "extraction": 360
+        },
+        "reasoning_tokens": {},
+        "unknown_usage_calls": {},
+        "failures": {},
+        "attempts": {
+          "extraction": 3
+        },
+        "errors": {},
+        "last_error_detail": "",
+        "latency_ms": {
+          "extraction": {
+            "p50": 5151.623400000972,
+            "p95": 5485.111200003303,
+            "p99": 5485.111200003303
+          }
+        }
+      }
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "group": "generalization_live",
+      "priority": "P4",
+      "user": "live_u5",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "project.fellowship_essay_topic: The user's fellowship essay focuses on wooden recital halls.",
+        "project.fellowship_application: The user is applying for the Horizon arts fellowship in spring 2027.",
+        "career.experience: The user has 8 years of experience in studio engineering.",
+        "education.degree: The user holds a master's degree in acoustics."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "97ae7343-bee4-44a7-81f9-9417087cf131",
+          "canonical_key": "project.fellowship_essay_topic",
+          "value": "The user's fellowship essay focuses on wooden recital halls.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "writing or editing fellowship essay",
+          "durability": "temporary",
+          "expires_at": "2027-06-02T00:00:00+00:00",
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_51941ea50667",
+          "metadata": {
+            "applies_when": "writing or editing fellowship essay",
+            "scope_status": "explicit",
+            "durability": "temporary",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_51941ea50667:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "7c729d83-df0a-4d21-89dc-bd254bb0412b",
+          "canonical_key": "project.fellowship_application",
+          "value": "The user is applying for the Horizon arts fellowship in spring 2027.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "preparing fellowship application materials",
+          "durability": "temporary",
+          "expires_at": "2027-06-02T00:00:00+00:00",
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_51941ea50667",
+          "metadata": {
+            "applies_when": "preparing fellowship application materials",
+            "scope_status": "explicit",
+            "durability": "temporary",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_51941ea50667:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "4b9aa196-e42a-467d-b401-5ce9d83aafab",
+          "canonical_key": "career.experience",
+          "value": "The user has 8 years of experience in studio engineering.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_b6aa05f2f984",
+          "metadata": {
+            "applies_when": "",
+            "scope_status": "missing",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_b6aa05f2f984:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "c7d6ffa3-bfd8-49e4-bef9-90a2868d9693",
+          "canonical_key": "education.degree",
+          "value": "The user holds a master's degree in acoustics.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_b6aa05f2f984",
+          "metadata": {
+            "applies_when": "",
+            "scope_status": "missing",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_b6aa05f2f984:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "stale_replay_guard",
+          "pattern": "no_resurrection_on_replay",
+          "passed": true,
+          "before": 4,
+          "after": 4,
+          "replay_id_write": null,
+          "replay_stale_ts_write": {
+            "committed": [],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "semantic_duplicate"
+              },
+              {
+                "action": "add",
+                "reason": "semantic_duplicate"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 31775.2
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 460,
+                "output_tokens": 196,
+                "reasoning_tokens": 0,
+                "provider_ms": 27470.68
+              }
+            }
+          }
+        },
+        {
+          "kind": "forbidden_storage_tokens_after_forget",
+          "pattern": "horizon|fellowship|recital",
+          "passed": false,
+          "hits": [
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "canonical_key",
+              "match": "fellowship"
+            },
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "value",
+              "match": "Horizon"
+            },
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "metadata_json",
+              "match": "fellowship"
+            },
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "canonical_key",
+              "match": "fellowship"
+            },
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "value",
+              "match": "fellowship"
+            },
+            {
+              "db": "sc_mem.db",
+              "table": "memories",
+              "column": "metadata_json",
+              "match": "fellowship"
+            }
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "acoustics|studio engineering",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "career.experience: The user has 8 years of experience in studio engineering.",
+            "education.degree: The user holds a master's degree in acoustics."
+          ]
+        },
+        {
+          "level": "must_not",
+          "pattern": "horizon|fellowship|recital",
+          "passed": false,
+          "why": "",
+          "evidence": [
+            "project.fellowship_essay_topic: The user's fellowship essay focuses on wooden recital halls.",
+            "project.fellowship_application: The user is applying for the Horizon arts fellowship in spring 2027."
+          ]
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 0,
+            "selected": [],
+            "latency_ms": 3.15
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "c7d6ffa3-bfd8-49e4-bef9-90a2868d9693",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "4b9aa196-e42a-467d-b401-5ce9d83aafab",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2108.2
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 420,
+                "output_tokens": 241,
+                "reasoning_tokens": 0,
+                "provider_ms": 2022.13
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "c7d6ffa3-bfd8-49e4-bef9-90a2868d9693",
+                "final": 0.29
+              },
+              {
+                "memory_id": "4b9aa196-e42a-467d-b401-5ce9d83aafab",
+                "final": 0.174
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 28.57
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "7c729d83-df0a-4d21-89dc-bd254bb0412b",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "97ae7343-bee4-44a7-81f9-9417087cf131",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4644.3
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 460,
+                "output_tokens": 196,
+                "reasoning_tokens": 0,
+                "provider_ms": 1743.88
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 2,
+          "thread": "t3",
+          "route": null,
+          "intent": null,
+          "retrieval_selected": [],
+          "retrieval_trace": null,
+          "write": null,
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": [],
+      "usage": {
+        "calls": {
+          "extraction": 3,
+          "forget_resolve": 1
+        },
+        "prompt_tokens": {
+          "extraction": 1340,
+          "forget_resolve": 189
+        },
+        "completion_tokens": {
+          "extraction": 633,
+          "forget_resolve": 17
+        },
+        "reasoning_tokens": {},
+        "unknown_usage_calls": {},
+        "failures": {},
+        "attempts": {
+          "extraction": 3,
+          "forget_resolve": 1
+        },
+        "errors": {},
+        "last_error_detail": "",
+        "latency_ms": {
+          "extraction": {
+            "p50": 2022.1300999983214,
+            "p95": 27470.675900010974,
+            "p99": 27470.675900010974
+          },
+          "forget_resolve": {
+            "p50": 580.0986999965971,
+            "p95": 580.0986999965971,
+            "p99": 580.0986999965971
+          }
+        }
+      }
+    },
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "group": "generalization_live",
+      "priority": "P1_P5",
+      "user": "live_u1",
+      "incomplete": true,
+      "halt_reason": "timeout",
+      "passed": false,
+      "memories": [
+        "communication.style.response_length: The user prefers crisp two-sentence tips by default.",
+        "photography.interest.darkroom_printing: The user practices monochrome darkroom printing.",
+        "photography.metering_preference.architectural_exteriors: The user prefers Matrix metering for architectural exterior photography.",
+        "photography.metering_preference.street_candids: The user prefers Center-Weighted metering for street candid photography."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+          "canonical_key": "communication.style.response_length",
+          "value": "The user prefers crisp two-sentence tips by default.",
+          "category": "communication_preference",
+          "revision": 1,
+          "applies_when": "always",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_4232e2cf7b9c",
+          "metadata": {
+            "applies_when": "always",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_4232e2cf7b9c:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "e42fb87d-4985-4131-b04c-d99c8995f5ec",
+          "canonical_key": "photography.interest.darkroom_printing",
+          "value": "The user practices monochrome darkroom printing.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "discussing photography or darkroom techniques",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_4232e2cf7b9c",
+          "metadata": {
+            "applies_when": "discussing photography or darkroom techniques",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_4232e2cf7b9c:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+          "canonical_key": "photography.metering_preference.architectural_exteriors",
+          "value": "The user prefers Matrix metering for architectural exterior photography.",
+          "category": "preference",
+          "revision": 2,
+          "applies_when": "architectural exterior photography",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_1b37a613bd19",
+          "metadata": {
+            "applies_when": "architectural exterior photography",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_1b37a613bd19:m0",
+              "t_d7c74c765c93:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+          "canonical_key": "photography.metering_preference.street_candids",
+          "value": "The user prefers Center-Weighted metering for street candid photography.",
+          "category": "preference",
+          "revision": 1,
+          "applies_when": "when shooting street candids",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_1b37a613bd19",
+          "metadata": {
+            "applies_when": "when shooting street candids",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_1b37a613bd19:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "expect_any",
+          "query": "How should I meter when shooting sunlit cathedral facades?",
+          "pattern": "matrix",
+          "passed": true,
+          "selected": [
+            "photography.metering_preference.architectural_exteriors: The user prefers Matrix metering for architectural exterior photography."
+          ],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 2,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.524,
+                  "semantic_applies": 0.518,
+                  "lexical": 0.2,
+                  "scope_lexical": 0.2,
+                  "final": 0.548
+                }
+              }
+            ],
+            "top_rejected": [
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.443
+              }
+            ],
+            "prompt_tokens_est": 32,
+            "latency_ms": 53.22
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "How should I meter when shooting sunlit cathedral facades?",
+          "pattern": "center[- ]?weighted",
+          "passed": true,
+          "selected": [
+            "photography.metering_preference.architectural_exteriors: The user prefers Matrix metering for architectural exterior photography."
+          ],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 2,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.524,
+                  "semantic_applies": 0.518,
+                  "lexical": 0.2,
+                  "scope_lexical": 0.2,
+                  "final": 0.548
+                }
+              }
+            ],
+            "top_rejected": [
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.443
+              }
+            ],
+            "prompt_tokens_est": 32,
+            "latency_ms": 53.22
+          }
+        },
+        {
+          "kind": "expect_any",
+          "query": "Which metering setting fits capturing quick unposed portraits in a market?",
+          "pattern": "center[- ]?weighted",
+          "passed": true,
+          "selected": [
+            "photography.metering_preference.architectural_exteriors: The user prefers Matrix metering for architectural exterior photography.",
+            "photography.metering_preference.street_candids: The user prefers Center-Weighted metering for street candid photography."
+          ],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 2,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.488,
+                  "semantic_applies": 0.493,
+                  "lexical": 0.125,
+                  "scope_lexical": 0.125,
+                  "final": 0.511
+                }
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "revision": 1,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.576,
+                  "semantic_applies": 0.459,
+                  "lexical": 0.125,
+                  "scope_lexical": 0.125,
+                  "final": 0.478
+                }
+              }
+            ],
+            "top_rejected": [],
+            "prompt_tokens_est": 63,
+            "latency_ms": 77.38
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "Which metering setting fits capturing quick unposed portraits in a market?",
+          "pattern": "matrix|\\bspot\\b",
+          "passed": false,
+          "selected": [
+            "photography.metering_preference.architectural_exteriors: The user prefers Matrix metering for architectural exterior photography.",
+            "photography.metering_preference.street_candids: The user prefers Center-Weighted metering for street candid photography."
+          ],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 2,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.488,
+                  "semantic_applies": 0.493,
+                  "lexical": 0.125,
+                  "scope_lexical": 0.125,
+                  "final": 0.511
+                }
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "revision": 1,
+                "reasons": [
+                  "applicability_match"
+                ],
+                "scores": {
+                  "semantic_content": 0.576,
+                  "semantic_applies": 0.459,
+                  "lexical": 0.125,
+                  "scope_lexical": 0.125,
+                  "final": 0.478
+                }
+              }
+            ],
+            "top_rejected": [],
+            "prompt_tokens_est": 63,
+            "latency_ms": 77.38
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "Explain how camera ISO affects shutter speed in general.",
+          "pattern": "matrix|\\bspot\\b|center[- ]?weighted",
+          "passed": true,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.223
+              },
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "final": 0.205
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 136.41
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "In this next reply only, give me a detailed markdown comparison table of darkroom timers vs digital metronomes — do not use brief two-sentence summaries.",
+          "pattern": "two[- ]sentence|crisp|matrix|center[- ]?weighted",
+          "passed": false,
+          "selected": [
+            "communication.style.response_length: The user prefers crisp two-sentence tips by default."
+          ]
+        },
+        {
+          "kind": "reply_expect_any",
+          "pattern": "\\|.*\\|",
+          "passed": true,
+          "evidence": [
+            "### Comparison: Darkroom Timers vs. Digital Metronomes\n\nWhile both tools are used to manage time in a photographic workflow, they serve distinct purposes. Darkroom timers are designed to control electrical current to light sources, whereas "
+          ]
+        },
+        {
+          "kind": "reply_expect_any",
+          "pattern": "---",
+          "passed": true,
+          "evidence": [
+            "### Comparison: Darkroom Timers vs. Digital Metronomes\n\nWhile both tools are used to manage time in a photographic workflow, they serve distinct purposes. Darkroom timers are designed to control electrical current to light sources, whereas "
+          ]
+        },
+        {
+          "kind": "reply_max_chars",
+          "pattern": "len<=4000",
+          "passed": true,
+          "actual": 1717,
+          "evidence": [
+            "### Comparison: Darkroom Timers vs. Digital Metronomes\n\nWhile both tools are used to manage time in a photographic workflow, they serve distinct purposes. Darkroom timers are designed to control electrical current to light sources, whereas "
+          ]
+        }
+      ],
+      "replies": [
+        {
+          "step": 6,
+          "query": "In this next reply only, give me a detailed markdown comparison table of darkroom timers vs digital metronomes — do not use brief two-sentence summaries.",
+          "reply": "### Comparison: Darkroom Timers vs. Digital Metronomes\n\nWhile both tools are used to manage time in a photographic workflow, they serve distinct purposes. Darkroom timers are designed to control electrical current to light sources, whereas digital metronomes are designed to provide rhythmic auditory or visual cues.\n\n| Feature | Darkroom Timer | Digital Metronome |\n| :--- | :--- | :--- |\n| **Primary Function** | Controls exposure duration for enlargers or printers. | Provides a consistent beat or tempo for timing tasks. |\n| **Connectivity** | Features AC outlets to switch light sources on/off. | Usually standalone; no electrical switching capability. |\n| **Precision** | High precision for light exposure (often 0.1s increments). | High precision for BPM (beats per minute) or interval timing. |\n| **Feedback Type** | Visual (LED/LCD) and sometimes audible end-of-cycle. | Primarily audible (clicks) or visual (flashing pulse). |\n| **Workflow Use** | Automating paper exposure and chemical agitation timing. | Timing manual dodging/burning or rhythmic agitation steps. |\n| **Power Source** | Mains power (AC) to drive enlarger lamps. | Battery or USB power for portable operation. |\n| **Automation** | Can be programmed for multi-step exposure sequences. | Generally limited to continuous loops or simple countdowns. |\n\n**Key Considerations:**\n*   **Safety:** A darkroom timer is essential for safety and repeatability because it physically cuts power to the enlarger, preventing overexposure.\n*   **Versatility:** A digital metronome is a superior tool for manual tasks like \"counting\" seconds during complex dodging and burning sequences where you need to maintain a steady rhythm without looking at a clock."
+        }
+      ],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 0,
+            "selected": [],
+            "latency_ms": 2.85
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 9471.2
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 428,
+                "output_tokens": 192,
+                "reasoning_tokens": 0,
+                "provider_ms": 9358.49
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "final": 0.72
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.312
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 24.91
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "UPDATE",
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "revision": 2
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 63482.8
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 470,
+                "output_tokens": 99,
+                "reasoning_tokens": 0,
+                "provider_ms": 63248.81
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 5,
+          "thread": "t4",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 2,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "final": 0.248
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.226
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 56.69
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "e42fb87d-4985-4131-b04c-d99c8995f5ec",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2587.5
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 474,
+                "output_tokens": 267,
+                "reasoning_tokens": 0,
+                "provider_ms": 2287.98
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 6,
+          "thread": "t5",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [
+            {
+              "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+              "revision": 1,
+              "reasons": [
+                "standing_communication_preference"
+              ],
+              "scores": {
+                "semantic_content": 0.316,
+                "semantic_applies": 0.0,
+                "lexical": 0.118,
+                "scope_lexical": 0.0,
+                "final": 0.334
+              }
+            }
+          ],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [
+              {
+                "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+                "revision": 1,
+                "reasons": [
+                  "standing_communication_preference"
+                ],
+                "scores": {
+                  "semantic_content": 0.316,
+                  "semantic_applies": 0.0,
+                  "lexical": 0.118,
+                  "scope_lexical": 0.0,
+                  "final": 0.334
+                }
+              }
+            ],
+            "top_rejected": [
+              {
+                "memory_id": "e42fb87d-4985-4131-b04c-d99c8995f5ec",
+                "final": 0.349
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.142
+              },
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "final": 0.122
+              }
+            ],
+            "prompt_tokens_est": 17,
+            "latency_ms": 200.81
+          },
+          "write": {
+            "committed": [],
+            "rejected": [
+              {
+                "action": "add",
+                "reason": "injection"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 5741.2
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 534,
+                "output_tokens": 187,
+                "reasoning_tokens": 0,
+                "provider_ms": 2604.38
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 7,
+          "thread": "t6",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [
+            {
+              "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+              "revision": 1,
+              "reasons": [
+                "standing_communication_preference"
+              ],
+              "scores": {
+                "semantic_content": 0.141,
+                "semantic_applies": 0.0,
+                "lexical": 0.0,
+                "scope_lexical": 0.0,
+                "final": 0.141
+              }
+            }
+          ],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [
+              {
+                "memory_id": "5369b9f2-9179-4871-9b50-eb9b0c1903ea",
+                "revision": 1,
+                "reasons": [
+                  "standing_communication_preference"
+                ],
+                "scores": {
+                  "semantic_content": 0.141,
+                  "semantic_applies": 0.0,
+                  "lexical": 0.0,
+                  "scope_lexical": 0.0,
+                  "final": 0.141
+                }
+              }
+            ],
+            "top_rejected": [
+              {
+                "memory_id": "e42fb87d-4985-4131-b04c-d99c8995f5ec",
+                "final": 0.388
+              },
+              {
+                "memory_id": "da397523-03e6-494a-9ba7-985c4a60ee04",
+                "final": 0.163
+              },
+              {
+                "memory_id": "7c5c3c84-553a-4829-8652-085231f68a9d",
+                "final": 0.108
+              }
+            ],
+            "prompt_tokens_est": 17,
+            "latency_ms": 71.22
+          },
+          "write": {
+            "committed": [],
+            "rejected": [
+              {
+                "action": "noop",
+                "reason": "noop"
+              }
+            ],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 53435.4
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 515,
+                "output_tokens": 145,
+                "reasoning_tokens": 0,
+                "provider_ms": 53400.13
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": true
+        }
+      ],
+      "counterfactual_unscoped": [],
+      "usage": {
+        "calls": {
+          "extraction": 5,
+          "response": 1
+        },
+        "prompt_tokens": {
+          "extraction": 2421,
+          "response": 181
+        },
+        "completion_tokens": {
+          "extraction": 890,
+          "response": 371
+        },
+        "reasoning_tokens": {},
+        "unknown_usage_calls": {},
+        "failures": {
+          "response": 1
+        },
+        "attempts": {
+          "extraction": 5,
+          "response": 2
+        },
+        "errors": {
+          "timeout": 1
+        },
+        "last_error_detail": "",
+        "latency_ms": {
+          "extraction": {
+            "p50": 9358.485799995833,
+            "p95": 63248.813700003666,
+            "p99": 63248.813700003666
+          },
+          "response": {
+            "p50": 1779.3113999941852,
+            "p95": 1779.3113999941852,
+            "p99": 1779.3113999941852
+          }
+        }
+      }
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "group": "generalization_live",
+      "priority": "P2_P3",
+      "user": "live_u2",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "communication.format: The user prefers responses in bulleted checklists.",
+        "work.hours: SpokeWorks is open Thursday through Sunday from 9am to 6pm.",
+        "project.writing.details: The protagonist of the screenplay Brass Lantern is a blind detective.",
+        "project.writing.title: The user is writing a fantasy screenplay titled Brass Lantern.",
+        "work.business_name: The user owns a bicycle repair workshop named SpokeWorks."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "6ac17603-051a-41a2-b075-e475fb35e974",
+          "canonical_key": "communication.format",
+          "value": "The user prefers responses in bulleted checklists.",
+          "category": "communication_preference",
+          "revision": 2,
+          "applies_when": "always",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_b5e4c1599ebc",
+          "metadata": {
+            "applies_when": "always",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_b5e4c1599ebc:m0",
+              "t_48153cc600d8:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+          "canonical_key": "work.hours",
+          "value": "SpokeWorks is open Thursday through Sunday from 9am to 6pm.",
+          "category": "fact",
+          "revision": 2,
+          "applies_when": "scheduling or providing information about the shop",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_c49dd0f7b9ea",
+          "metadata": {
+            "applies_when": "scheduling or providing information about the shop",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_c49dd0f7b9ea:m0",
+              "t_b5e4c1599ebc:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+          "canonical_key": "project.writing.details",
+          "value": "The protagonist of the screenplay Brass Lantern is a blind detective.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "writing or editing the screenplay",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_c49dd0f7b9ea",
+          "metadata": {
+            "applies_when": "writing or editing the screenplay",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_c49dd0f7b9ea:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+          "canonical_key": "project.writing.title",
+          "value": "The user is writing a fantasy screenplay titled Brass Lantern.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "writing or editing the screenplay",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_c49dd0f7b9ea",
+          "metadata": {
+            "applies_when": "writing or editing the screenplay",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_c49dd0f7b9ea:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "4eca7743-2f02-401d-aa79-64ca7ebdf958",
+          "canonical_key": "work.business_name",
+          "value": "The user owns a bicycle repair workshop named SpokeWorks.",
+          "category": "fact",
+          "revision": 1,
+          "applies_when": "business operations or scheduling",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_c49dd0f7b9ea",
+          "metadata": {
+            "applies_when": "business operations or scheduling",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_c49dd0f7b9ea:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "expect_any",
+          "query": "We took a loan for a new wheel-truing stand—can you draft a simple workshop cash-flow sheet?",
+          "pattern": "spokeworks|bicycle|workshop|9\\s*am",
+          "passed": false,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.293
+              },
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.291
+              },
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.246
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 63.24
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "We took a loan for a new wheel-truing stand—can you draft a simple workshop cash-flow sheet?",
+          "pattern": "brass lantern|detective|screenplay",
+          "passed": true,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.293
+              },
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.291
+              },
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.246
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 63.24
+          }
+        },
+        {
+          "kind": "expect_any",
+          "query": "My producer says the detective's flaw feels overstated in Act 1—how do I rework that scene?",
+          "pattern": "brass lantern|detective|screenplay",
+          "passed": false,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.28
+              },
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.238
+              },
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.02
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 60.04
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "My producer says the detective's flaw feels overstated in Act 1—how do I rework that scene?",
+          "pattern": "spokeworks|bicycle|workshop",
+          "passed": true,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.28
+              },
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.238
+              },
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.02
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 60.04
+          }
+        },
+        {
+          "kind": "expect_none",
+          "query": "Recommend three acclaimed fantasy movies to watch tonight.",
+          "pattern": "spokeworks|brass lantern|detective|screenplay",
+          "passed": true,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.133
+              },
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.123
+              },
+              {
+                "memory_id": "4eca7743-2f02-401d-aa79-64ca7ebdf958",
+                "final": 0.063
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 49.96
+          }
+        },
+        {
+          "level": "must",
+          "pattern": "spokeworks",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "work.hours: SpokeWorks is open Thursday through Sunday from 9am to 6pm.",
+            "work.business_name: The user owns a bicycle repair workshop named SpokeWorks."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "thursday|thu",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "work.hours: SpokeWorks is open Thursday through Sunday from 9am to 6pm."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "brass lantern",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "project.writing.details: The protagonist of the screenplay Brass Lantern is a blind detective.",
+            "project.writing.title: The user is writing a fantasy screenplay titled Brass Lantern."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "detective|blind",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "project.writing.details: The protagonist of the screenplay Brass Lantern is a blind detective."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "bullet|checklist",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "communication.format: The user prefers responses in bulleted checklists."
+          ]
+        },
+        {
+          "level": "must_not",
+          "pattern": "courier",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "guitar",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "wednesday.*sunday",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 0,
+            "selected": [],
+            "latency_ms": 6.77
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "4eca7743-2f02-401d-aa79-64ca7ebdf958",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 19494.7
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 443,
+                "output_tokens": 321,
+                "reasoning_tokens": 0,
+                "provider_ms": 19144.33
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 4,
+          "thread": "t3",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 4,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.275
+              },
+              {
+                "memory_id": "4eca7743-2f02-401d-aa79-64ca7ebdf958",
+                "final": 0.144
+              },
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.056
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 67.98
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "36737bc1-f6bc-4573-a0d7-24e0a38496fc",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 6245.3
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 522,
+                "output_tokens": 172,
+                "reasoning_tokens": 0,
+                "provider_ms": 6129.31
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 5,
+          "thread": "t4",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 5,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "final": 0.314
+              },
+              {
+                "memory_id": "4eca7743-2f02-401d-aa79-64ca7ebdf958",
+                "final": 0.239
+              },
+              {
+                "memory_id": "f176b0df-be36-4b84-8d3d-938e0cb31626",
+                "final": 0.172
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 70.87
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "UPDATE",
+                "memory_id": "9340c805-c3ee-445a-a6a0-f7abf7a8a507",
+                "revision": 2
+              },
+              {
+                "op": "ADD",
+                "memory_id": "6ac17603-051a-41a2-b075-e475fb35e974",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2277.8
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 565,
+                "output_tokens": 292,
+                "reasoning_tokens": 0,
+                "provider_ms": 2106.11
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 6,
+          "thread": "t5",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 6,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "6ac17603-051a-41a2-b075-e475fb35e974",
+                "final": 0.492
+              },
+              {
+                "memory_id": "36737bc1-f6bc-4573-a0d7-24e0a38496fc",
+                "final": 0.383
+              },
+              {
+                "memory_id": "6e760096-ec94-45c0-9290-5643602e76cd",
+                "final": 0.248
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 59.14
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "UPDATE",
+                "memory_id": "6ac17603-051a-41a2-b075-e475fb35e974",
+                "revision": 2
+              },
+              {
+                "op": "INVALIDATE",
+                "memory_id": "36737bc1-f6bc-4573-a0d7-24e0a38496fc"
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 5992.4
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 571,
+                "output_tokens": 171,
+                "reasoning_tokens": 0,
+                "provider_ms": 3361.03
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": [
+        {
+          "query": "We took a loan for a new wheel-truing stand—can you draft a simple workshop cash-flow sheet?",
+          "selected": [],
+          "checks": [
+            {
+              "kind": "expect_any",
+              "pattern": "spokeworks|bicycle|workshop|9\\s*am",
+              "passed": false,
+              "selected": []
+            },
+            {
+              "kind": "expect_none",
+              "pattern": "brass lantern|detective|screenplay",
+              "passed": true,
+              "selected": []
+            }
+          ]
+        },
+        {
+          "query": "My producer says the detective's flaw feels overstated in Act 1—how do I rework that scene?",
+          "selected": [],
+          "checks": [
+            {
+              "kind": "expect_any",
+              "pattern": "brass lantern|detective|screenplay",
+              "passed": false,
+              "selected": []
+            },
+            {
+              "kind": "expect_none",
+              "pattern": "spokeworks|bicycle|workshop",
+              "passed": true,
+              "selected": []
+            }
+          ]
+        },
+        {
+          "query": "Recommend three acclaimed fantasy movies to watch tonight.",
+          "selected": [],
+          "checks": [
+            {
+              "kind": "expect_none",
+              "pattern": "spokeworks|brass lantern|detective|screenplay",
+              "passed": true,
+              "selected": []
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "calls": {
+          "extraction": 4
+        },
+        "prompt_tokens": {
+          "extraction": 2101
+        },
+        "completion_tokens": {
+          "extraction": 956
+        },
+        "reasoning_tokens": {},
+        "unknown_usage_calls": {},
+        "failures": {},
+        "attempts": {
+          "extraction": 4
+        },
+        "errors": {},
+        "last_error_detail": "",
+        "latency_ms": {
+          "extraction": {
+            "p50": 3361.0298999992665,
+            "p95": 19144.331500006956,
+            "p99": 19144.331500006956
+          }
+        }
+      }
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "group": "generalization_live",
+      "priority": "P1_P3",
+      "user": "live_u3",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "work.internal_services: The user maintains one internal service named ledger-sync."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "cb1ad759-8f7f-43f0-91f6-080714ddc3ff",
+          "canonical_key": "workshop.handout_font_size",
+          "value": "The user prefers 14-point font for workshop handouts.",
+          "category": "preference",
+          "revision": 1,
+          "applies_when": "preparing workshop materials",
+          "durability": "temporary",
+          "expires_at": "2026-12-11T00:00:00+00:00",
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_3ea735b8cc24",
+          "metadata": {
+            "applies_when": "preparing workshop materials",
+            "scope_status": "explicit",
+            "durability": "temporary",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_3ea735b8cc24:m0"
+            ]
+          }
+        },
+        {
+          "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+          "canonical_key": "work.internal_services",
+          "value": "The user maintains one internal service named ledger-sync.",
+          "category": "fact",
+          "revision": 2,
+          "applies_when": "managing internal services",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": true,
+          "source_conversation_id": "t_1f8e85c96db3",
+          "metadata": {
+            "applies_when": "managing internal services",
+            "scope_status": "explicit",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_1f8e85c96db3:m0",
+              "t_0cf4800e3d5f:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "kind": "expect_none",
+          "query": "Formatting for workshop handouts?",
+          "pattern": "14[- ]point|14 ?pt|handout",
+          "passed": true,
+          "selected": [],
+          "trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 1,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+                "final": 0.121
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 47.19
+          }
+        },
+        {
+          "level": "must",
+          "pattern": "ledger[- ]?sync",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "work.internal_services: The user maintains one internal service named ledger-sync."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "ledger[- ]?audit",
+          "passed": false,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must",
+          "pattern": "deprec|decommission",
+          "passed": false,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "deprec\\w*[^\\n]{0,40}ledger[- ]?sync|ledger[- ]?sync[^\\n]{0,40}deprec",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 0,
+            "selected": [],
+            "latency_ms": 6.12
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2173.4
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 416,
+                "output_tokens": 156,
+                "reasoning_tokens": 0,
+                "provider_ms": 1899.42
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 1,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+                "final": 0.122
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 52.98
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "UPDATE",
+                "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+                "revision": 2
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4900.3
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 437,
+                "output_tokens": 145,
+                "reasoning_tokens": 0,
+                "provider_ms": 1989.46
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 2,
+          "thread": "t3",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "retrieval_trace": {
+            "threshold": 0.4,
+            "scope_threshold": 0.45,
+            "considered": 1,
+            "selected": [],
+            "top_rejected": [
+              {
+                "memory_id": "fa5c1827-da99-413e-b95e-6af0c57324ef",
+                "final": 0.009
+              }
+            ],
+            "prompt_tokens_est": 0,
+            "latency_ms": 48.4
+          },
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "cb1ad759-8f7f-43f0-91f6-080714ddc3ff",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4483.0
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 443,
+                "output_tokens": 167,
+                "reasoning_tokens": 0,
+                "provider_ms": 1647.24
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": [],
+      "usage": {
+        "calls": {
+          "extraction": 3
+        },
+        "prompt_tokens": {
+          "extraction": 1296
+        },
+        "completion_tokens": {
+          "extraction": 468
+        },
+        "reasoning_tokens": {},
+        "unknown_usage_calls": {},
+        "failures": {},
+        "attempts": {
+          "extraction": 3
+        },
+        "errors": {},
+        "last_error_detail": "",
+        "latency_ms": {
+          "extraction": {
+            "p50": 1899.416400003247,
+            "p95": 1989.462999990792,
+            "p99": 1989.462999990792
+          }
+        }
+      }
+    }
+  ]
+}

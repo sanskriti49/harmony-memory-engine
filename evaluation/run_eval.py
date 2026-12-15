@@ -250,7 +250,7 @@ def run_latency(args, db_dir: Path) -> dict:
     llm = ScriptedLLM()
     svc = build_services(cfg, llm=llm, embedder=emb)
     args.resources.callback(svc.close)
-    svc.engine.shutdown()  # keep jobs queued: we measure the response path only
+    svc.engine.shutdown()
     topics = ["running", "cooking", "travel", "coding", "music", "gardening", "birdwatching", "chess",
               "photography", "languages", "cycling", "reading", "movies", "board games", "hiking", "baking",
               "woodworking", "yoga", "podcasts", "astronomy"]
@@ -278,7 +278,7 @@ def run_latency(args, db_dir: Path) -> dict:
         tid = svc.assistant.new_thread(user)
         for i, q in enumerate(queries[:40]):
             t = time.perf_counter()
-            svc.assistant.run_turn(user, tid, q + f" ({i})")  # scripted reply; extraction queued
+            svc.assistant.run_turn(user, tid, q + f" ({i})")
             turn_lat.append((time.perf_counter() - t) * 1000)
         out[f"chat_turn_memory_overhead_ms_n{n}"] = latency_percentiles(turn_lat)
         f_lat = []

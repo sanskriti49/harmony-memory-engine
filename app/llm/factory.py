@@ -20,9 +20,9 @@ _KEY_ENV = {"groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMIN
 def build_llm(cfg: Settings, *, budget: RequestBudget | None = None):
     provider = cfg.llm_provider.lower()
     if provider == "mock":
-        from app.llm.mock import ScriptedLLM
+        from app.llm.demo import OfflineDemoLLM
 
-        return ScriptedLLM()
+        return OfflineDemoLLM()
     if not cfg.llm_allow_inference:
         raise ValueError("Inference is disabled. Explicitly enable LLM_ALLOW_INFERENCE for an authorized run.")
     if provider in (*_DEFAULT_BASE, "openai_compatible"):

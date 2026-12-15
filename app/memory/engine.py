@@ -6,7 +6,7 @@ evaluation harness.
 from __future__ import annotations
 
 import logging
-import queue
+import sqlite3
 import threading
 import time
 from contextlib import nullcontext
@@ -18,7 +18,7 @@ import numpy as np
 
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
 from app.memory.contracts import MemoryRecord, OperationType, RetrievalResult
-from app.memory.embeddings import Embedder
+from app.memory.embeddings import Embedder, valid_content_vectors
 from app.memory.extraction import Proposal, extract
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
@@ -57,9 +57,9 @@ class ProposalBatch:
 
 @dataclass
 class WriteReport:
-    committed: list[dict] = field(default_factory=list)  # {"op", "memory_id", "revision"}
-    rejected: list[dict] = field(default_factory=list)   # {"action", "reason"}
-    error: Optional[str] = None                          # provider failure: no mutation happened
+    committed: list[dict] = field(default_factory=list)
+    rejected: list[dict] = field(default_factory=list)
+    error: Optional[str] = None
     skipped_reason: Optional[str] = None
     timings_ms: dict[str, float] = field(default_factory=dict)
     usage: dict = field(default_factory=dict)
@@ -89,7 +89,9 @@ class MemoryEngine:
         self.reconciliation_model = reconciliation_model or self.extraction_model
         self.stats = {"jobs_done": 0, "jobs_failed": 0, "jobs_cancelled": 0}
         self.stage_latency_ms: dict[str, list[float]] = {}
-        self._q: "queue.Queue[str]" = queue.Queue(maxsize=1000)
+        self._work = threading.Condition()
+        self._work_ready = False
+        self._work_active = False
         self._worker: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._user_locks = [threading.RLock() for _ in range(128)]
@@ -99,8 +101,6 @@ class MemoryEngine:
     def user_lock(self, user_id: str):
         return self._user_locks[hash(user_id) % len(self._user_locks)]
 
-    # ---------------- threads / transcript ----------------
-
     def ensure_thread(self, user_id: str, thread_id: str, now: Optional[datetime] = None) -> None:
         self.repo.ensure_thread(user_id, thread_id, now=now)
 
@@ -108,8 +108,6 @@ class MemoryEngine:
                        observed_at: Optional[datetime] = None, message_id: Optional[str] = None) -> dict:
         return self.repo.append_message(user_id, thread_id, role, content,
                                         observed_at or utcnow(), message_id=message_id)
-
-    # ---------------- reads ----------------
 
     def list_memories(self, user_id: str, now: Optional[datetime] = None) -> list[MemoryRecord]:
         return self.repo.list_memories(user_id, now=now)
@@ -127,8 +125,6 @@ class MemoryEngine:
         """MemoryEngineProtocol adapter for the replay harness."""
         out = self.retrieve_with_trace(user_id, query, now=now, k=k)
         return [RetrievalResult(memory=s.memory, score=s.score) for s in out.selected]
-
-    # ---------------- write pipeline (stages are graph nodes) ----------------
 
     def _lat(self, stage: str, ms: float) -> None:
         samples = self.stage_latency_ms.setdefault(stage, [])
@@ -161,7 +157,7 @@ class MemoryEngine:
             batch.skipped_reason = "injection_source"
             return batch
         if all(is_trivial_ack(m["content"]) for m in usable):
-            batch.skipped_reason = "trivial_ack"  # saves an LLM call; nothing memorable
+            batch.skipped_reason = "trivial_ack"
             return batch
         if self.repo.thread_do_not_store(user_id, thread_id):
             batch.skipped_reason = "thread_do_not_store"
@@ -171,15 +167,16 @@ class MemoryEngine:
 
         first_idx = min(m["idx"] for m in usable)
         ctx = [(m["role"], m["content"]) for m in
-               self.repo.recent_messages(user_id, thread_id, limit=4, before_idx=first_idx)
+               self.repo.recent_messages(user_id, thread_id, limit=2, before_idx=first_idx)
                if not m["redacted"] and not m["no_store"] and m["observed_at"] <= observed]
         batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
         existing = [r for r in batch.all_records if (r.expires_at is None or r.expires_at > batch.now)
                     and (r.source_observed_at is None or r.source_observed_at <= observed)]
         if len(existing) > MAX_EXISTING_IN_PROMPT:
             q = self.embedder.embed([" ".join(batch.user_texts)])[0]
+            vecs = valid_content_vectors(self.embedder, existing)
             def sim(r: MemoryRecord) -> float:
-                semantic = float(np.dot(q, np.asarray(r.embedding))) if r.embedding and len(r.embedding) == len(q) else 0.0
+                semantic = float(np.dot(q, vecs[r.memory_id]))
                 return semantic + 0.25 * overlap(" ".join(batch.user_texts), f"{r.canonical_key} {r.value}")
             existing = sorted(existing, key=sim, reverse=True)[:MAX_EXISTING_IN_PROMPT]
         batch.alias_map = {f"E{i + 1}": r for i, r in enumerate(existing)}
@@ -264,43 +261,51 @@ class MemoryEngine:
         if batch.skipped_reason:
             return WriteReport(skipped_reason=batch.skipped_reason,
                                error="source_unavailable" if batch.skipped_reason == "source_unavailable" else None)
-        report = self.commit(batch, self.plan(batch))
+        # Keep external adjudication outside user_lock so slow HTTP calls do not block foreground requests.
+        batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
+        current_by_id = {r.memory_id: r for r in batch.all_records}
+        batch.alias_map = {
+            alias: current_by_id[rec.memory_id]
+            for alias, rec in batch.alias_map.items()
+            if rec.memory_id in current_by_id
+        }
+        plan = self.plan(batch)
+        with self.user_lock(user_id):
+            report = self._commit(batch, plan, None)
         ms = (time.perf_counter() - t0) * 1000
         report.timings_ms["total"] = round(ms, 1)
         self._lat("write_pipeline_total", ms)
         return report
-
-    # ---------------- background extraction ----------------
 
     def schedule_extraction(self, user_id: str, thread_id: str, message_id: str,
                             now: Optional[datetime] = None) -> Optional[WriteReport]:
         """Ordinary (non-explicit) extraction. Sync mode returns the report."""
         job_id = self.repo.enqueue_job(user_id, thread_id, message_id)
         if job_id is None:
-            return None  # already queued/processed: duplicate ingestion is a no-op
+            return None
         if self.extraction_mode != "background":
             return self._run_job(job_id, now=now)
-        try:
-            self._q.put_nowait(job_id)
-        except queue.Full:
-            log.warning("extraction queue full; job %s stays pending for recovery", job_id)
+        self._notify_worker()
         return None
 
     def _run_job(self, job_id: str, now: Optional[datetime] = None) -> Optional[WriteReport]:
         if not self.repo.set_job_status(job_id, "running", only_if=("pending",)):
             self.stats["jobs_cancelled"] += 1
-            return None  # cancelled by a deletion, or already handled
+            return None
         job = self.repo.get_job(job_id)
         assert job is not None
         with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
             report = self.process_messages(job["user_id"], job["thread_id"], [job["message_id"]], now=now)
         report.usage = usage
-        if report.error:
-            self.repo.set_job_status(job_id, "failed", error=report.error, only_if=("running",), result=report.as_dict())
+        status = "failed" if report.error else "done"
+        updated = self.repo.set_job_status(job_id, status, error=report.error,
+                                           only_if=("running",), result=report.as_dict())
+        if not updated:
+            self.stats["jobs_cancelled"] += 1
+        elif report.error:
             self.stats["jobs_failed"] += 1
             log.warning("extraction job %s failed: %s", job_id, report.error)
         else:
-            self.repo.set_job_status(job_id, "done", only_if=("running",), result=report.as_dict())
             self.stats["jobs_done"] += 1
         return report
 
@@ -315,55 +320,64 @@ class MemoryEngine:
                 continue
             n += 1
             if self.extraction_mode == "background" and self._worker is not None:
-                try:
-                    self._q.put_nowait(job["job_id"])
-                except queue.Full:
-                    pass
+                self._notify_worker()
             else:
                 self._run_job(job["job_id"])
         return n
+
+    def _notify_worker(self) -> None:
+        with self._work:
+            self._work_ready = True
+            self._work.notify_all()
 
     def _start_worker(self) -> None:
         for job in self.repo.jobs_with_status("failed"):
             if job["attempts"] < 3 and job["error"] != "source_unavailable":
                 self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",))
-        for job in self.repo.jobs_with_status("pending", "running"):
-            if job["status"] == "running":  # crashed mid-flight: safe to retry (guards are idempotent)
-                self.repo.set_job_status(job["job_id"], "pending")
-            try:
-                self._q.put_nowait(job["job_id"])
-            except queue.Full:
-                break
+        for job in self.repo.jobs_with_status("running"):
+            self.repo.set_job_status(job["job_id"], "pending", only_if=("running",))
+        self._notify_worker()
 
         def loop() -> None:
             while not self._stop.is_set():
+                with self._work:
+                    self._work.wait_for(lambda: self._work_ready or self._stop.is_set())
+                    if self._stop.is_set():
+                        break
+                    self._work_ready = False
+                    self._work_active = True
                 try:
-                    job_id = self._q.get(timeout=0.2)
-                except queue.Empty:
-                    continue
-                try:
-                    self._run_job(job_id)
-                except Exception:  # never kill the worker; failure is recorded
-                    log.error("extraction job %s crashed", job_id)
-                    self.repo.set_job_status(job_id, "failed", error="crash", only_if=("running",))
-                    self.stats["jobs_failed"] += 1
+                    while not self._stop.is_set() and (job_id := self.repo.next_pending_job_id()) is not None:
+                        try:
+                            self._run_job(job_id)
+                        except Exception:
+                            log.error("extraction job %s crashed", job_id)
+                            if self.repo.set_job_status(job_id, "failed", error="crash",
+                                                        only_if=("pending", "running")):
+                                self.stats["jobs_failed"] += 1
+                except sqlite3.Error:
+                    log.warning("extraction storage temporarily unavailable")
+                    if not self._stop.wait(0.2):
+                        self._notify_worker()
                 finally:
-                    self._q.task_done()
+                    with self._work:
+                        self._work_active = False
+                        self._work.notify_all()
 
         self._worker = threading.Thread(target=loop, name="harmony-extractor", daemon=True)
         self._worker.start()
 
     def flush(self) -> None:
-        """Block until all queued extraction jobs finished (deterministic evaluation)."""
+        """Wait for the background worker to drain pending work."""
         if self._worker is not None:
-            self._q.join()
+            with self._work:
+                self._work.wait_for(lambda: self._stop.is_set() or not (self._work_active or self._work_ready))
 
     def shutdown(self) -> None:
         self._stop.set()
         if self._worker is not None:
-            self._worker.join(timeout=5)
-
-    # ---------------- deletion (shared by API and conversational forgetting) ----------------
+            self._notify_worker()
+            self._worker.join()
 
     def delete_memories(self, user_id: str, memory_ids: list[str],
                         requested_at: Optional[datetime] = None) -> list[str]:

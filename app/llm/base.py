@@ -47,16 +47,28 @@ class LLMUsage:
     failures: dict[str, int] = field(default_factory=dict)
     attempts: dict[str, int] = field(default_factory=dict)
     errors: dict[str, int] = field(default_factory=dict)
+    resolved_models: dict[str, int] = field(default_factory=dict)
     last_error_detail: str = ""
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def record(self, purpose: str, prompt: int, completion: int, ms: float, *, reasoning: int = 0) -> None:
+    def record(
+        self,
+        purpose: str,
+        prompt: int,
+        completion: int,
+        ms: float,
+        *,
+        reasoning: int = 0,
+        resolved_model: str = "",
+    ) -> None:
         with self._lock:
             self.calls[purpose] = self.calls.get(purpose, 0) + 1
             self.prompt_tokens[purpose] = self.prompt_tokens.get(purpose, 0) + prompt
             self.completion_tokens[purpose] = self.completion_tokens.get(purpose, 0) + completion
             if reasoning > 0:
                 self.reasoning_tokens[purpose] = self.reasoning_tokens.get(purpose, 0) + reasoning
+            if resolved_model:
+                self.resolved_models[resolved_model] = self.resolved_models.get(resolved_model, 0) + 1
             samples = self.latency_ms.setdefault(purpose, [])
             samples.append(ms)
             if len(samples) >= 4096:
@@ -70,6 +82,8 @@ class LLMUsage:
             stage["output_tokens"] += completion
             stage["reasoning_tokens"] += reasoning
             stage["provider_ms"] += round(ms, 2)
+            if resolved_model:
+                stage["resolved_model"] = resolved_model
 
     @contextmanager
     def capture(self):
@@ -107,6 +121,7 @@ class LLMUsage:
                 "failures": dict(self.failures),
                 "attempts": dict(self.attempts),
                 "errors": dict(self.errors),
+                "resolved_models": dict(self.resolved_models),
                 "last_error_detail": self.last_error_detail,
                 "latency_ms": {k: list(v) for k, v in self.latency_ms.items()},
             }
@@ -200,8 +215,12 @@ def structured_call(
                 convo, purpose=purpose, json_mode=True, max_tokens=max_tokens, model=model, **extras
             )
             return schema.model_validate(_extract_json(text))
+        except LLMUnavailableError:
+            if _attempt:
+                break
+            raise
         except LLMInvalidOutputError:
-            pass  # provider recorded the failed completion
+            pass
         except (json.JSONDecodeError, ValidationError, ValueError):
             llm.usage.record_failure(purpose, "invalid_structured_output")
         convo = messages + [{"role": "user", "content": "Return only a JSON object with the required fields."}]

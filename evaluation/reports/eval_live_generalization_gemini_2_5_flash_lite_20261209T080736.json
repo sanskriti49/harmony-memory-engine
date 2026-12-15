@@ -1,0 +1,194 @@
+{
+  "git_commit": "fd66b264be628b0155c835808d82c6334d1d5329",
+  "git_dirty": true,
+  "provider": "gemini",
+  "model": "gemini-2.5-flash-lite",
+  "run_at": "2026-12-09T08:08:38.136824+00:00",
+  "wall_s": 1.1,
+  "budget": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "attempts": 4,
+    "accounted_input_tokens": 6739,
+    "accounted_output_tokens": 2731,
+    "actual_input_tokens": 770,
+    "actual_output_tokens": 331,
+    "reserved_input_tokens": 5969,
+    "reserved_output_tokens": 2400,
+    "settled_calls": 2,
+    "unsettled_calls": 2,
+    "unknown_usage_calls": 0,
+    "stop_reason": "http_404",
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "observed_min_gap_s": 5.0,
+    "committed_cost_usd": 0.000689,
+    "reserved_cost_usd": 0.003327,
+    "accounted_cost_usd": 0.004016,
+    "actual_cost_usd": 0.000689
+  },
+  "token_summary": {
+    "by_stage": {
+      "extraction": {
+        "calls": 0,
+        "attempts": 1,
+        "failures": 1,
+        "unknown_usage_calls": 0,
+        "input_tokens": 0,
+        "output_tokens_including_thinking": 0,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 0,
+        "cost_usd": 0.0
+      }
+    },
+    "totals": {
+      "completed_calls": 0,
+      "input_tokens": 0,
+      "output_tokens_including_thinking": 0,
+      "thinking_tokens": 0,
+      "non_thinking_output_tokens": 0,
+      "cost_usd": 0.0
+    },
+    "errors": {
+      "http_404": 1
+    },
+    "last_error_detail": "NOT_FOUND - This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the lat",
+    "latency_ms": {}
+  },
+  "retrieval_summary": {
+    "positive_passed": 0,
+    "positive_total": 0,
+    "negative_passed": 0,
+    "negative_total": 0
+  },
+  "global_storage_lexicon_hits": [],
+  "scenarios": [
+    {
+      "id": "multi_project_target_guard",
+      "group": "targeted_regression",
+      "user": "reg_u1",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "memories": [],
+      "memory_records": [],
+      "checks": [],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [],
+            "rejected": [],
+            "error": "provider_unavailable",
+            "skipped_reason": null,
+            "timings_ms": {},
+            "usage": {}
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "contextual_retrieval_paraphrases",
+      "group": "targeted_regression",
+      "user": "reg_u2",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "one_time_search_and_job_search_forgetting",
+      "group": "targeted_regression",
+      "user": "reg_u3",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "affirmative_format_preference",
+      "group": "targeted_regression",
+      "user": "reg_u4",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "group": "generalization_live",
+      "user": "live_u1",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "group": "generalization_live",
+      "user": "live_u2",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "group": "generalization_live",
+      "user": "live_u3",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "group": "generalization_live",
+      "user": "live_u4",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "group": "generalization_live",
+      "user": "live_u5",
+      "incomplete": true,
+      "halt_reason": "http_404",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    }
+  ],
+  "pricing": {
+    "input_rate_per_1m": 0.1,
+    "output_rate_per_1m": 0.4,
+    "tier": "Flash-Lite fallback (lowest cost)"
+  }
+}

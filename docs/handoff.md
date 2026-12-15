@@ -1,5 +1,15 @@
 # Harmony backend handoff
 
+## Generalization branch handoff
+
+For the current branch, start with the [corrective engineering report](../evaluation/reports/generalization_corrective_pass.md). Earlier metrics and provider results below are historical. The [README](../README.md) has the offline commands.
+
+- Current retrieval uses declared scope embeddings and separate unscoped content checks. Legacy rows remain readable, and some unscoped records now need a fresh, appropriately scoped disclosure to reach the same positive retrieval coverage.
+- The v2 SQLite policy rescan discards rows that fail the current durable-memory policy. This applies to runtime SQLite on first open. Supplied JSONL, frozen annotations, earlier reports and tracked agent logs remain intact.
+- The production reply prompt prioritizes current user instructions. The offline tests verify recognized overrides at selection and prompt construction. Provider adherence awaits a bounded live run.
+- A named task deletion can include artifacts when their text or scope supports the connection. Shared provenance adds candidates. Unclear references and unsupported groups become clarification requests.
+- Run `python -m evaluation.generalization_offline --out "$env:TEMP/harmony-replay.json"` with cached MiniLM and offline flags for the no-learning control, same-candidate historical retrieval and scripted targeted replay. Run the existing latency benchmark separately from tests or browser work.
+
 FastAPI runs one LangGraph assistant, a background extraction worker, local MiniLM embeddings, and SQLite. The four required flows are learn, retrieve across conversations, update, and inspect/forget. `docs/architecture.md` records the original proposal.
 
 ## Reproduce locally
@@ -16,16 +26,16 @@ py -3.12 -m venv .venv
 
 MiniLM downloads its weights from Hugging Face the first time it is loaded. After caching, set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to use the cached weights. The scripted demo uses a temporary database and a lexical embedder. It exercises the same API and shows the prompts using the retrieved preferences.
 
-For the API demo, set `LLM_PROVIDER=mock` in the shell for offline boot, or configure an authorized provider in `.env` based on `.env.example`. Run `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. The standalone mock API gives canned replies. Use the seeded CLI demo to see it learn.
+For the API demo, set `LLM_PROVIDER=mock` and `LLM_ALLOW_INFERENCE=false` for scripted operation, or configure an authorized provider in `.env` based on `.env.example`. Run `.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. The mock API supports the same learning examples as the offline UI and uses MiniLM by default. Set `EMBEDDING_MODEL=hashing` to run the API without downloading weights.
 
 ## Streamlit API
 
-Keep the selected `user_id` and current `thread_id` in Streamlit session state. On user switch, discard the visible messages, pending question, and trace selection before starting that user's thread. This local API accepts caller-supplied user IDs. Deploying it requires authentication and identity derived from the server session.
+The offline demo creates a temporary database per browser session. Switching profiles or backend connections clears the UI conversation. Confirmed forgetting and opt-out also clear retired chat text from the current view. This local API accepts caller-supplied user IDs. Deploying it requires authentication and identity derived from the server session.
 
 | Request | Contract |
 |---|---|
 | `POST /threads` | `{"user_id":"alice"}` → `{"thread_id":"t_…"}`. Omit `thread_id` in chat to create a thread there. |
-| `POST /chat` | `{"user_id":"alice","thread_id":"t_…","message":"Use kilometres by default"}` → `{thread_id,message_id,reply,status,trace_id,clarification}`. Use `guest:true` to enter guest mode for that thread. |
+| `POST /chat` | `{"user_id":"alice","thread_id":"t_…","message":"Use kilometres by default"}` → `{thread_id,message_id,reply,status,trace_id,clarification,guest,saving_enabled,history_retired}`. Use `guest:true` to enter guest mode for that thread. `history_retired` signals that the client should discard earlier chat text. |
 | `GET /threads/{id}/clarification?user_id=alice` | `{"clarification":null}` or `{question,options}` inside `clarification`. Each option has its displayed number and label, plus `memory_id` when available. Reply to the same thread with the number, a label, `all`, or `none`. Options may refresh after a concurrent change. |
 | `POST /threads/{id}/memory-opt-out` | `{"user_id":"alice"}` → `{thread_id,memory_enabled:false,deleted_count}`. The conversational equivalent is “Don't save anything from this chat.” |
 | `GET /users/{user_id}/memories` | Array of `{memory_id,key,value,kind,revision,updated_at,expires_at,applies_when}`. |
@@ -35,7 +45,7 @@ Keep the selected `user_id` and current `thread_id` in Streamlit session state. 
 | `GET /users/{user_id}/jobs` | Job status, attempts, safe error code, and result where available. Refresh until `done`, `failed`, or `cancelled`. |
 | `GET /config` | Active provider, selected model per stage, extraction mode, and whether replies are scripted. Set configuration through environment variables and restart the service. |
 
-`status=clarification_needed` carries the question. `degraded` carries a retryable response-generation error. Background extraction can fail independently of chat. The API returns 404 for foreign resources, 422 for invalid input, and 503 for SQLite errors. `POST /admin/flush` is available for a local demo that waits for background extraction.
+`status=clarification_needed` carries the question. `degraded` carries a retryable response-generation error. Background extraction can fail independently of chat. SQLite tracks the pending jobs, and `POST /admin/flush` waits for the local worker to drain them. The API returns 404 for foreign resources, 422 for invalid input, and 503 for SQLite errors.
 
 ## Memory lifecycle and privacy
 
@@ -132,7 +142,13 @@ Text inference is documented on the providers' free tiers, subject to account av
 
 Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`. The merge retains the corrective working tree. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`. No remote was pushed.
 
-The tracked Claude JSONL parses as 1,072 records. The source device's `~/.claude/projects/` is absent, so compare the supplied transcript with the original machine's project folder and include any additional complete sessions. The relevant Antigravity SQLite file is in `sessions/antigravity/`, byte-for-byte verified, and passes SQLite integrity checking. Export its conversation in Antigravity using **… → Export**, and include any other relevant Antigravity exports. The active Codex JSONL is `C:\Users\sansk\.codex\sessions\2026\12\09\rollout-2026-12-09T09-59-28-01a25910-463f-7050-a670-44794ca67807.jsonl`. Copy it into `sessions/` after this chat finishes so it includes the final turn. Preserve every record and redact only actual passwords and API keys. No summary or share link substitutes for a session file.
+All three Harmony Codex JSONL files (`2` from December 9 and `1` from December 11) are archived in `sessions/codex/` and verified SHA-256 identical against their sources in `~/.codex/sessions/` with zero leaked API keys or passwords.
+
+The tracked Claude JSONL in `sessions/` contains 1,072 records (`secret_hits=0`). The original `~/.claude/projects/` directory was unavailable on this machine for cross-checking additional external sessions.
+
+Both Harmony Antigravity SQLite files (`1c976bc1-ffa7-44d4-91ae-a6e39a67a07f.db` and browser-test subagent `9815d299-e71c-4cf7-abe2-598ed36df7f6.db`) are cleanly snapshotted via SQLite backup in `sessions/antigravity/` and pass `PRAGMA integrity_check = ok`. On the installed Antigravity desktop app (2.39.0), the conversation menu, sidebar context menu, and command palette offered no separate UI export option, so the raw SQLite conversation databases under `~/.gemini/antigravity/conversations/` serve as the complete archive per assignment fallback instructions.
+
+Review/confirm private repository visibility and reviewer access before pushing `main` (`git push origin main`).
 
 
 ## Corrective pass (mutation safety, retrieval, forgetting, latency & cost)

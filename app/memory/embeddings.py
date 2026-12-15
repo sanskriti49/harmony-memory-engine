@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -23,6 +23,7 @@ class Embedder(Protocol):
 
 
 _MODEL_CACHE: dict[str, object] = {}
+_MODEL_INFER_LOCKS: dict[str, threading.Lock] = {}
 _MODEL_LOCK = threading.Lock()
 
 
@@ -34,9 +35,10 @@ class SentenceTransformerEmbedder:
                 from sentence_transformers import SentenceTransformer
 
                 _MODEL_CACHE[model_name] = SentenceTransformer(model_name, device="cpu")
-        self._model = _MODEL_CACHE[model_name]
+                _MODEL_INFER_LOCKS[model_name] = threading.Lock()
+            self._model = _MODEL_CACHE[model_name]
+            self._lock = _MODEL_INFER_LOCKS[model_name]
         self.dim = int(self._model.get_sentence_embedding_dimension())  # type: ignore[attr-defined]
-        self._lock = threading.Lock()
 
     def embed(self, texts: list[str]) -> np.ndarray:
         if not texts:
@@ -68,6 +70,23 @@ class HashingEmbedder:
             if n > 0:
                 out[i] /= n
         return out
+
+
+def valid_content_vectors(embedder: Embedder, records: list[Any]) -> dict[str, np.ndarray]:
+    """Return vectors matching embedder.name/dim, re-embedding missing or stale rows in one batch."""
+    out: dict[str, np.ndarray] = {}
+    stale: list[Any] = []
+    for r in records:
+        model_tag = r.metadata.get("embedding_model") if isinstance(r.metadata, dict) else None
+        if r.embedding and len(r.embedding) == embedder.dim and (not model_tag or model_tag == embedder.name):
+            out[r.memory_id] = np.asarray(r.embedding, dtype=np.float32)
+        else:
+            stale.append(r)
+    if stale:
+        vecs = embedder.embed([r.value for r in stale])
+        for r, v in zip(stale, vecs):
+            out[r.memory_id] = np.asarray(v, dtype=np.float32)
+    return out
 
 
 def build_embedder(model_name: str) -> Embedder:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -19,6 +20,9 @@ class UserSessionState:
     pending_clarification: Optional[dict[str, Any]] = None
     selected_trace_id: Optional[str] = None
     trace_ids: list[str] = field(default_factory=list)
+    saving_enabled: bool = True
+    connection: str = ""
+    conversation_generation: int = 0
 
     def switch_user(self, new_user_id: str) -> None:
         """Discard previous user's visible messages, pending question, and trace selection."""
@@ -26,16 +30,22 @@ class UserSessionState:
         if cleaned == self.user_id:
             return
         self.user_id = cleaned
-        self.thread_id = None
-        self.guest_mode = False
-        self.messages.clear()
-        self.pending_clarification = None
-        self.selected_trace_id = None
-        self.trace_ids.clear()
+        self.start_new_thread()
+
+    def switch_connection(self, connection: str) -> None:
+        if connection != self.connection:
+            self.connection = connection
+            self.start_new_thread()
 
     def start_new_thread(self, new_thread_id: Optional[str] = None) -> None:
         """Start a fresh conversation thread for the current user."""
         self.thread_id = new_thread_id
+        self.guest_mode = False
+        self.saving_enabled = True
+        self.conversation_generation += 1
+        self.clear_history()
+
+    def clear_history(self) -> None:
         self.messages.clear()
         self.pending_clarification = None
         self.selected_trace_id = None
@@ -50,7 +60,10 @@ class BackendClient:
 
     @classmethod
     def from_url(cls, base_url: str, timeout: float = 30.0) -> "BackendClient":
-        return cls(httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout))
+        url = httpx.URL(base_url.strip())
+        if url.scheme not in ("http", "https") or not url.host or url.userinfo or url.query or url.fragment:
+            raise ValueError("Enter an HTTP or HTTPS backend URL without credentials, query, or fragment.")
+        return cls(httpx.Client(base_url=url, timeout=timeout))
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         resp = self._client.request(method, path, **kwargs)
@@ -82,7 +95,7 @@ class BackendClient:
     def pending_clarification(self, user_id: str, thread_id: str) -> Optional[dict[str, Any]]:
         data = self._request(
             "GET",
-            f"/threads/{thread_id}/clarification",
+            f"/threads/{quote(thread_id, safe='')}/clarification",
             params={"user_id": user_id},
         )
         return data.get("clarification")
@@ -90,24 +103,24 @@ class BackendClient:
     def opt_out_thread(self, user_id: str, thread_id: str) -> dict[str, Any]:
         return self._request(
             "POST",
-            f"/threads/{thread_id}/memory-opt-out",
+            f"/threads/{quote(thread_id, safe='')}/memory-opt-out",
             json={"user_id": user_id},
         )
 
     def list_memories(self, user_id: str) -> list[dict[str, Any]]:
-        return self._request("GET", f"/users/{user_id}/memories")
+        return self._request("GET", f"/users/{quote(user_id, safe='')}/memories")
 
     def delete_memory(self, user_id: str, memory_id: str) -> dict[str, Any]:
-        return self._request("DELETE", f"/users/{user_id}/memories/{memory_id}")
+        return self._request("DELETE", f"/users/{quote(user_id, safe='')}/memories/{quote(memory_id, safe='')}")
 
     def delete_all_memories(self, user_id: str) -> dict[str, Any]:
-        return self._request("DELETE", f"/users/{user_id}/memories")
+        return self._request("DELETE", f"/users/{quote(user_id, safe='')}/memories")
 
     def get_trace(self, user_id: str, trace_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/users/{user_id}/traces/{trace_id}")
+        return self._request("GET", f"/users/{quote(user_id, safe='')}/traces/{quote(trace_id, safe='')}")
 
     def list_jobs(self, user_id: str) -> list[dict[str, Any]]:
-        return self._request("GET", f"/users/{user_id}/jobs")
+        return self._request("GET", f"/users/{quote(user_id, safe='')}/jobs")
 
     def flush(self) -> dict[str, Any]:
         return self._request("POST", "/admin/flush")

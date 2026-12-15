@@ -1,0 +1,366 @@
+{
+  "git_commit": "58926ee20d93f6ebeeb20cfd6b828110d91d42aa",
+  "git_dirty": false,
+  "provider": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "run_at": "2026-12-09T07:45:18.959870+00:00",
+  "wall_s": 43.1,
+  "budget": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "attempts": 4,
+    "accounted_input_tokens": 3794,
+    "accounted_output_tokens": 1562,
+    "actual_input_tokens": 793,
+    "actual_output_tokens": 362,
+    "reserved_input_tokens": 3001,
+    "reserved_output_tokens": 1200,
+    "settled_calls": 3,
+    "unsettled_calls": 1,
+    "unknown_usage_calls": 0,
+    "stop_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "observed_min_gap_s": 5.0,
+    "committed_cost_usd": 0.001143,
+    "reserved_cost_usd": 0.0039,
+    "accounted_cost_usd": 0.005043,
+    "actual_cost_usd": 0.001143
+  },
+  "token_summary": {
+    "by_stage": {
+      "extraction": {
+        "calls": 2,
+        "attempts": 3,
+        "failures": 1,
+        "unknown_usage_calls": 0,
+        "input_tokens": 763,
+        "output_tokens_including_thinking": 280,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 280,
+        "cost_usd": 0.000929
+      }
+    },
+    "totals": {
+      "completed_calls": 2,
+      "input_tokens": 763,
+      "output_tokens_including_thinking": 280,
+      "thinking_tokens": 0,
+      "non_thinking_output_tokens": 280,
+      "cost_usd": 0.000929
+    },
+    "errors": {
+      "http_503": 1
+    },
+    "last_error_detail": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "latency_ms": {
+      "extraction": {
+        "p50": 1758.5667999956058,
+        "p95": 1926.5125000092667,
+        "p99": 1926.5125000092667
+      }
+    }
+  },
+  "retrieval_summary": {
+    "positive_passed": 0,
+    "positive_total": 0,
+    "negative_passed": 0,
+    "negative_total": 0
+  },
+  "global_storage_lexicon_hits": [],
+  "scenarios": [
+    {
+      "id": "multi_project_target_guard",
+      "group": "targeted_regression",
+      "user": "reg_u1",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "project.personal: The account owner is building a gardening tracker on weekends."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "2b47e097-54ad-4c45-8c5d-c43465c88447",
+          "canonical_key": "project.personal",
+          "value": "The account owner is building a gardening tracker on weekends.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "always",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_98ca58beca0d",
+          "metadata": {
+            "applies_when": "always",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.5-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_98ca58beca0d:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "level": "must",
+          "pattern": "gardening",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "project.personal: The account owner is building a gardening tracker on weekends."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "billing",
+          "passed": false,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "finished.{0,30}gardening",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "0287a923-5f0f-4f20-b868-9aff7693369f",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "2b47e097-54ad-4c45-8c5d-c43465c88447",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2286.1
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 366,
+                "output_tokens": 150,
+                "reasoning_tokens": 0,
+                "provider_ms": 1926.51
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [
+            {
+              "memory_id": "0287a923-5f0f-4f20-b868-9aff7693369f",
+              "revision": 1,
+              "reasons": [
+                "content_match"
+              ],
+              "scores": {
+                "semantic_content": 0.54,
+                "semantic_applies": 0.0,
+                "lexical": 0.333,
+                "scope_lexical": 0.0,
+                "final": 0.59
+              }
+            }
+          ],
+          "write": {
+            "committed": [
+              {
+                "op": "INVALIDATE",
+                "memory_id": "0287a923-5f0f-4f20-b868-9aff7693369f"
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4340.5
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 397,
+                "output_tokens": 130,
+                "reasoning_tokens": 0,
+                "provider_ms": 1758.57
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "contextual_retrieval_paraphrases",
+      "group": "targeted_regression",
+      "user": "reg_u2",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "memories": [],
+      "memory_records": [],
+      "checks": [],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [],
+            "rejected": [],
+            "error": "provider_unavailable",
+            "skipped_reason": null,
+            "timings_ms": {},
+            "usage": {}
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "one_time_search_and_job_search_forgetting",
+      "group": "targeted_regression",
+      "user": "reg_u3",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "affirmative_format_preference",
+      "group": "targeted_regression",
+      "user": "reg_u4",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "group": "generalization_live",
+      "user": "live_u1",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "group": "generalization_live",
+      "user": "live_u2",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "group": "generalization_live",
+      "user": "live_u3",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "group": "generalization_live",
+      "user": "live_u4",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "group": "generalization_live",
+      "user": "live_u5",
+      "incomplete": true,
+      "halt_reason": "UNAVAILABLE - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    }
+  ],
+  "model_selection": {
+    "selected": {
+      "model": "gemini-3.5-flash-lite",
+      "in_rate": 0.3,
+      "out_rate": 2.5,
+      "free_tier": true,
+      "note": "Original historical baseline model (prioritized for comparability)"
+    },
+    "probes": [
+      {
+        "model": "gemini-3.5-flash-lite",
+        "status": "available",
+        "structured_ok": true,
+        "extracted_count": 1,
+        "input_tokens": 30,
+        "output_tokens_including_thinking": 82,
+        "thinking_tokens": 0,
+        "latency_ms": 2504.2,
+        "cost_usd": 0.000214,
+        "pricing": {
+          "in_per_1m": 0.3,
+          "out_per_1m": 2.5
+        }
+      }
+    ],
+    "confounded_vs_historical_3_5_flash_lite": false
+  },
+  "pricing": {
+    "input_rate_per_1m": 0.3,
+    "output_rate_per_1m": 2.5
+  }
+}

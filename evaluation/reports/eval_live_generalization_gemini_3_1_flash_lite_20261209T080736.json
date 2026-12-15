@@ -1,0 +1,340 @@
+{
+  "git_commit": "fd66b264be628b0155c835808d82c6334d1d5329",
+  "git_dirty": false,
+  "provider": "gemini",
+  "model": "gemini-3.1-flash-lite",
+  "run_at": "2026-12-09T08:08:37.051938+00:00",
+  "wall_s": 60.1,
+  "budget": {
+    "max_requests": 44,
+    "max_input_tokens": 55000,
+    "max_output_tokens": 12000,
+    "attempts": 3,
+    "accounted_input_tokens": 3771,
+    "accounted_output_tokens": 1531,
+    "actual_input_tokens": 770,
+    "actual_output_tokens": 331,
+    "reserved_input_tokens": 3001,
+    "reserved_output_tokens": 1200,
+    "settled_calls": 2,
+    "unsettled_calls": 1,
+    "unknown_usage_calls": 0,
+    "stop_reason": "provider_error",
+    "max_cost_usd": 0.0465,
+    "min_interval_s": 5.0,
+    "observed_min_gap_s": 5.0,
+    "committed_cost_usd": 0.000689,
+    "reserved_cost_usd": 0.00255,
+    "accounted_cost_usd": 0.003239,
+    "actual_cost_usd": 0.000689
+  },
+  "token_summary": {
+    "by_stage": {
+      "extraction": {
+        "calls": 2,
+        "attempts": 3,
+        "failures": 1,
+        "unknown_usage_calls": 0,
+        "input_tokens": 770,
+        "output_tokens_including_thinking": 331,
+        "thinking_tokens": 0,
+        "non_thinking_output_tokens": 331,
+        "cost_usd": 0.000689
+      }
+    },
+    "totals": {
+      "completed_calls": 2,
+      "input_tokens": 770,
+      "output_tokens_including_thinking": 331,
+      "thinking_tokens": 0,
+      "non_thinking_output_tokens": 331,
+      "cost_usd": 0.000689
+    },
+    "errors": {
+      "timeout": 1
+    },
+    "last_error_detail": "",
+    "latency_ms": {
+      "extraction": {
+        "p50": 1788.2073000073433,
+        "p95": 4007.2101000114344,
+        "p99": 4007.2101000114344
+      }
+    }
+  },
+  "retrieval_summary": {
+    "positive_passed": 0,
+    "positive_total": 0,
+    "negative_passed": 0,
+    "negative_total": 0
+  },
+  "global_storage_lexicon_hits": [],
+  "scenarios": [
+    {
+      "id": "multi_project_target_guard",
+      "group": "targeted_regression",
+      "user": "reg_u1",
+      "incomplete": false,
+      "halt_reason": null,
+      "passed": false,
+      "memories": [
+        "project.personal.gardening_tracker: The user is building a gardening tracker on weekends."
+      ],
+      "memory_records": [
+        {
+          "memory_id": "bb923bae-2049-4c28-962d-053eb018dc61",
+          "canonical_key": "project.personal.gardening_tracker",
+          "value": "The user is building a gardening tracker on weekends.",
+          "category": "project",
+          "revision": 1,
+          "applies_when": "always",
+          "durability": "persistent",
+          "expires_at": null,
+          "has_embedding": true,
+          "has_aux_embedding": false,
+          "source_conversation_id": "t_b31778960c1b",
+          "metadata": {
+            "applies_when": "always",
+            "durability": "persistent",
+            "extraction_model": "gemini-3.1-flash-lite",
+            "embedding_model": "all-MiniLM-L6-v2",
+            "provenance": [
+              "t_b31778960c1b:m0"
+            ]
+          }
+        }
+      ],
+      "checks": [
+        {
+          "level": "must",
+          "pattern": "gardening",
+          "passed": true,
+          "why": "",
+          "evidence": [
+            "project.personal.gardening_tracker: The user is building a gardening tracker on weekends."
+          ]
+        },
+        {
+          "level": "must",
+          "pattern": "billing",
+          "passed": false,
+          "why": "",
+          "evidence": []
+        },
+        {
+          "level": "must_not",
+          "pattern": "finished.{0,30}gardening",
+          "passed": true,
+          "why": "",
+          "evidence": []
+        }
+      ],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [
+              {
+                "op": "ADD",
+                "memory_id": "f62042d0-9def-4ab4-84c5-4ebed887f15e",
+                "revision": 1
+              },
+              {
+                "op": "ADD",
+                "memory_id": "bb923bae-2049-4c28-962d-053eb018dc61",
+                "revision": 1
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 4133.7
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 366,
+                "output_tokens": 252,
+                "reasoning_tokens": 0,
+                "provider_ms": 4007.21
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        },
+        {
+          "step": 1,
+          "thread": "t2",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [
+            {
+              "memory_id": "f62042d0-9def-4ab4-84c5-4ebed887f15e",
+              "revision": 1,
+              "reasons": [
+                "content_match"
+              ],
+              "scores": {
+                "semantic_content": 0.574,
+                "semantic_applies": 0.0,
+                "lexical": 0.333,
+                "scope_lexical": 0.333,
+                "final": 0.624
+              }
+            }
+          ],
+          "write": {
+            "committed": [
+              {
+                "op": "INVALIDATE",
+                "memory_id": "f62042d0-9def-4ab4-84c5-4ebed887f15e"
+              }
+            ],
+            "rejected": [],
+            "error": null,
+            "skipped_reason": null,
+            "timings_ms": {
+              "total": 2553.6
+            },
+            "usage": {
+              "extraction": {
+                "calls": 1,
+                "input_tokens": 404,
+                "output_tokens": 79,
+                "reasoning_tokens": 0,
+                "provider_ms": 1788.21
+              }
+            }
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "contextual_retrieval_paraphrases",
+      "group": "targeted_regression",
+      "user": "reg_u2",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "memories": [],
+      "memory_records": [],
+      "checks": [],
+      "replies": [],
+      "traces": [
+        {
+          "step": 0,
+          "thread": "t1",
+          "route": "chat",
+          "intent": "chat",
+          "retrieval_selected": [],
+          "write": {
+            "committed": [],
+            "rejected": [],
+            "error": "provider_unavailable",
+            "skipped_reason": null,
+            "timings_ms": {},
+            "usage": {}
+          },
+          "forget": null,
+          "forget_resolution": null,
+          "degraded": false
+        }
+      ],
+      "counterfactual_unscoped": []
+    },
+    {
+      "id": "one_time_search_and_job_search_forgetting",
+      "group": "targeted_regression",
+      "user": "reg_u3",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "affirmative_format_preference",
+      "group": "targeted_regression",
+      "user": "reg_u4",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "unfamiliar_dual_scopes_and_override",
+      "group": "generalization_live",
+      "user": "live_u1",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "fresh_business_writing_and_reversals",
+      "group": "generalization_live",
+      "user": "live_u2",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "similar_services_and_temp_expiry",
+      "group": "generalization_live",
+      "user": "live_u3",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "privacy_multilingual_indirect_and_storage",
+      "group": "generalization_live",
+      "user": "live_u4",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    },
+    {
+      "id": "forgetting_linked_siblings_and_replay",
+      "group": "generalization_live",
+      "user": "live_u5",
+      "incomplete": true,
+      "halt_reason": "provider_error",
+      "passed": false,
+      "checks": [],
+      "memories": [],
+      "memory_records": []
+    }
+  ],
+  "pricing": {
+    "input_rate_per_1m": 0.25,
+    "output_rate_per_1m": 1.5,
+    "tier": "Flash-Lite (primary authorized)"
+  }
+}

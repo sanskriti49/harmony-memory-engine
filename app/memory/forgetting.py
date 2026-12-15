@@ -22,10 +22,11 @@ from pydantic import BaseModel, Field
 
 from app.llm.base import LLMError, LLMProvider, structured_call
 from app.memory.contracts import MemoryRecord
+from app.memory.embeddings import valid_content_vectors
 from app.memory.text import normalize, overlap
 
 CANDIDATE_MIN = 0.42
-CANDIDATE_MIN_LLM = 0.25   # the LLM chooses among weaker candidates; rules alone need stronger ones
+CANDIDATE_MIN_LLM = 0.25
 CLEAR_WIN = 0.55
 CLEAR_MARGIN = 0.12
 
@@ -44,19 +45,19 @@ class _ResolverOut(BaseModel):
     targets: list[str] = Field(default_factory=list)
 
 
-_RESOLVER_PROMPT = """The user asked the assistant to forget something. Decide which stored memories the request refers to.
-- "specific": exactly one memory is meant.
-- "group": the request covers multiple closely tied memories (e.g. "everything about my previous job" or an active search plus task-specific material like a portfolio/resume shared for it). Preserve general unrelated background (e.g. years of career experience or home city) unless clearly within scope.
-- "ambiguous": it could mean different memories and you cannot tell which.
-- "none": no listed memory matches.
-Only use aliases from the list. Reply JSON {"scope": ..., "targets": ["F1", ...]}."""
-
+_RESOLVER_PROMPT = """Resolve the user's deletion request against the candidate data. Only select listed aliases.
+"specific": one memory is meant. "group": several memories are clearly within the authorized topic, including artifacts used specifically for that task. Shared provenance alone is insufficient. Preserve independent goals, standing preferences and enduring background.
+"ambiguous": the referent or scope is unclear. "none": no candidate is meant.
+Return JSON {"scope": ..., "targets": ["F1", ...]}."""
 
 def _score(engine, phrase: str, records: list[MemoryRecord]) -> list[tuple[float, MemoryRecord]]:
+    if not records:
+        return []
     q = engine.embedder.embed([phrase])[0]
+    vecs = valid_content_vectors(engine.embedder, records)
     out = []
     for r in records:
-        sem = float(np.dot(q, np.asarray(r.embedding))) if r.embedding and len(r.embedding) == len(q) else 0.0
+        sem = float(np.dot(q, vecs[r.memory_id]))
         lex = overlap(phrase, f"{r.canonical_key.replace('.', ' ').replace('_', ' ')} {r.value}")
         out.append((max(sem, 0.0) + 0.35 * lex, r))
     return sorted(out, key=lambda x: x[0], reverse=True)
@@ -89,11 +90,6 @@ def resolve(
             return ForgetResolution("ambiguous", options=[r.memory_id for r in written], method="provenance")
         used = [r for r in records if r.memory_id in set(recently_used_ids)]
         if prev_ids:
-            # Nothing stored from the last message (yet): decline it so a pending or
-            # replayed extraction cannot store it later. If the last reply used stored
-            # memories, "that" may also mean one of them -> ask.
-            # Even a single memory used in the last reply competes with "what I just said"
-            # as the referent, so ask rather than guess (the last message is declined anyway).
             if used:
                 return ForgetResolution("ambiguous", options=[r.memory_id for r in used],
                                         suppress_message_ids=list(prev_ids), method="recently_used")
@@ -105,8 +101,8 @@ def resolve(
     exact_phrase = re.sub(r"^(?:my|the|your|about|that)\s+", "", normalize(phrase))
     exact = [r for r in records if exact_phrase and
              f" {exact_phrase} " in f" {normalize(r.canonical_key.replace('.', ' ').replace('_', ' ') + ' ' + r.value)} "]
+    exact_ids = {r.memory_id for r in exact}
     if exact and not group:
-        exact_ids = {r.memory_id for r in exact}
         conv_ids = {r.source_conversation_id for r in exact if r.source_conversation_id}
         conv_siblings = [
             r for r in records
@@ -131,28 +127,37 @@ def resolve(
         return ForgetResolution("none", method="semantic")
 
     if llm is not None and (llm_scored or exact):
-        # Include exact matches and sibling memories created in the same conversation
-        # so task-scoped items (e.g. portfolio intro shared for a job search) can be scoped accurately.
+        llm_scored = ([(CLEAR_WIN, r) for r in exact]
+                      + [(score, r) for score, r in llm_scored if r.memory_id not in exact_ids])[:8]
         seen_ids = {r.memory_id for _, r in llm_scored}
-        for r in exact:
-            if len(llm_scored) >= 8:
-                break
-            if r.memory_id not in seen_ids:
-                llm_scored.insert(0, (CLEAR_WIN, r))
-                seen_ids.add(r.memory_id)
         conv_ids = (
             {r.source_conversation_id for r in exact if r.source_conversation_id}
             | {r.source_conversation_id for s, r in llm_scored if s >= CANDIDATE_MIN and r.source_conversation_id}
         )
-        if conv_ids:
+        task_refs = (
+            {str(r.metadata.get("task_ref") or "") for r in exact if r.metadata.get("task_ref")}
+            | {str(r.metadata.get("task_ref") or "") for s, r in llm_scored
+               if s >= CANDIDATE_MIN and r.metadata.get("task_ref")}
+        )
+        if conv_ids or task_refs:
             for r in records:
                 if len(llm_scored) >= 8:
                     break
-                if r.memory_id not in seen_ids and r.source_conversation_id in conv_ids:
+                r_task = str(r.metadata.get("task_ref") or "")
+                if r.memory_id not in seen_ids and (
+                    (r.source_conversation_id and r.source_conversation_id in conv_ids)
+                    or (r_task and r_task in task_refs)
+                ):
                     llm_scored.append((CANDIDATE_MIN_LLM, r))
                     seen_ids.add(r.memory_id)
         aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(llm_scored)}
-        listing = "\n".join(f"{a}: [{r.canonical_key}] {r.value}" for a, r in aliases.items())
+        listing = "\n".join(
+            f"{a}: [{r.canonical_key}] {r.value}"
+            + (f" (use: {r.metadata['applies_when']})" if r.metadata.get("applies_when") else "")
+            + (f" (task: {r.metadata['task_ref']})" if r.metadata.get("task_ref") else "")
+            for a, r in aliases.items()
+        )
+        options = [r.memory_id for _, r in llm_scored]
         try:
             out = structured_call(
                 llm,
@@ -160,14 +165,46 @@ def resolve(
                  {"role": "user", "content": f"REQUEST: {request_text[:500]}\nMEMORIES (data):\n{listing}"}],
                 _ResolverOut, purpose="forget_resolve", max_tokens=400,
             )
-            ids = [aliases[t].memory_id for t in out.targets if t in aliases]
-            if out.scope == "none":
+            if out.scope == "none" and not out.targets and not exact_ids:
                 return ForgetResolution("none", method="llm")
-            if out.scope == "ambiguous" or not ids:
-                return ForgetResolution("ambiguous", options=[r.memory_id for _, r in llm_scored[:4]], method="llm")
-            if out.scope == "specific" and len(ids) > 1:
-                return ForgetResolution("ambiguous", options=ids, method="llm")
-            return ForgetResolution("targets", ids, method="llm")
+            ids = {aliases[t].memory_id for t in out.targets if t in aliases}
+            expected_count = 1 if out.scope == "specific" else 2
+            if (
+                out.scope in ("none", "ambiguous")
+                or len(ids) < expected_count
+                or (out.scope == "specific" and len(ids) != 1)
+                or any(t not in aliases for t in out.targets)
+                or (exact_ids and not ids & exact_ids)
+            ):
+                return ForgetResolution("ambiguous", options=options[:8], method="llm")
+
+            anchors = [
+                r for s, r in llm_scored
+                if r.memory_id in ids and (r.memory_id in exact_ids or (not exact_ids and s >= CANDIDATE_MIN))
+            ]
+            anchor_task_refs = (
+                {str(r.metadata.get("task_ref") or "") for r in anchors if r.metadata.get("task_ref")}
+                | {re.sub(r"[^a-z0-9_.]+", "_", r.canonical_key.split(".")[-1].lower()) for r in anchors}
+            ) - {""}
+            anchor_convs = {r.source_conversation_id for r in anchors if r.source_conversation_id}
+            authorized = [
+                r.memory_id for score, r in llm_scored if r.memory_id in ids and (
+                    r.memory_id in exact_ids
+                    or (not exact_ids and score >= CANDIDATE_MIN)
+                    or (out.scope == "group" and (
+                        overlap(phrase, f"{r.canonical_key} {r.value} {r.metadata.get('applies_when', '')}") >= 0.75
+                        or (r.metadata.get("task_ref") and str(r.metadata["task_ref"]) in anchor_task_refs)
+                        or (
+                            r.source_conversation_id in anchor_convs
+                            and score >= CANDIDATE_MIN_LLM
+                            and overlap(phrase, f"{r.canonical_key.replace('.', ' ').replace('_', ' ')} {r.value}") > 0.0
+                        )
+                    ))
+                )
+            ]
+            if set(authorized) != ids:
+                return ForgetResolution("ambiguous", options=options[:8], method="llm")
+            return ForgetResolution("targets", authorized, method="llm")
         except LLMError:
             return ForgetResolution("ambiguous", options=[r.memory_id for _, r in llm_scored[:4]],
                                     method="resolver_unavailable")

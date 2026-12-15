@@ -107,7 +107,6 @@ class OpenAICompatibleProvider:
                 body["messages"] = [{"role": "system", "content": "Output a valid JSON object."}, *messages]
         model_l = body["model"].lower()
         if self.name == "groq" and "gpt-oss" in model_l:
-            # Reasoning models: keep hidden reasoning short to bound latency/cost.
             body["reasoning_effort"] = "low"
         if self.name == "groq" and model_l.startswith("qwen/"):
             body["reasoning_effort"] = "none"
@@ -119,16 +118,24 @@ class OpenAICompatibleProvider:
         error = "provider_unavailable"
         error_detail = ""
         for attempt in range(self.max_retries + 1):
-            reserved = self.budget.reserve(body["messages"], max_tokens, response_schema) if self.budget else None
+            reserved = (
+                self.budget.reserve(body["messages"], max_tokens, response_schema, model=body["model"])
+                if self.budget else None
+            )
             self.usage.record_attempt(purpose)
             t0 = time.perf_counter()
+            settled = False
             try:
                 resp = self._client.post("/chat/completions", json=body)
             except httpx.TimeoutException:
                 error = "timeout"
+                if reserved is not None:
+                    self.budget.mark_failed(reserved, error)
             except httpx.RequestError as exc:
                 error = "connection_error"
                 error_detail = type(exc).__name__
+                if reserved is not None:
+                    self.budget.mark_failed(reserved, error)
             else:
                 if resp.status_code == 200:
                     try:
@@ -148,15 +155,21 @@ class OpenAICompatibleProvider:
                                     reasoning = billed_completion - completion
                             else:
                                 billed_completion = completion
-                            if reserved:
-                                self.budget.settle(reserved, prompt, billed_completion)
+                            if reserved is not None:
+                                self.budget.settle(reserved, prompt, billed_completion, thinking_tokens=reasoning)
+                                settled = True
                         else:
-                            prompt = billed_completion = 0  # unknown; budget retains the original reservation
+                            prompt = billed_completion = 0
                             self.usage.record_unknown_usage(purpose)
-                            if self.budget:
-                                self.budget.mark_unknown_usage()
+                            if reserved is not None:
+                                self.budget.mark_unknown_usage(reserved)
                         self.usage.record(
-                            purpose, prompt, billed_completion, (time.perf_counter() - t0) * 1000, reasoning=reasoning
+                            purpose,
+                            prompt,
+                            billed_completion,
+                            (time.perf_counter() - t0) * 1000,
+                            reasoning=reasoning,
+                            resolved_model=str(data.get("model") or ""),
                         )
                         choice = data["choices"][0]
                         content = choice["message"].get("content")
@@ -170,11 +183,18 @@ class OpenAICompatibleProvider:
                     except LLMUnavailableError:
                         raise
                     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+                        if reserved is not None and not settled:
+                            try:
+                                self.budget.mark_failed(reserved, "invalid_provider_response")
+                            except ValueError:
+                                pass
                         self.usage.record_failure(purpose, "invalid_provider_response")
                         raise LLMInvalidOutputError(f"{purpose}: invalid or truncated provider response") from None
                 error = f"http_{resp.status_code}"
                 err_obj = _extract_error_obj(resp)
                 error_detail = _sanitize_error_detail(resp, err_obj)
+                if reserved is not None:
+                    self.budget.mark_failed(reserved, error)
                 if resp.status_code in (400, 422) and json_mode:
                     code = err_obj.get("code") if isinstance(err_obj, dict) else None
                     status = err_obj.get("status") if isinstance(err_obj, dict) else None

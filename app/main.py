@@ -12,7 +12,7 @@ import json
 import sqlite3
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -34,10 +34,9 @@ async def lifespan(app: FastAPI):
             app.state.services = None
 
 
-app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
+router = APIRouter()
 
 
-@app.exception_handler(sqlite3.Error)
 async def storage_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable."})
 
@@ -63,6 +62,9 @@ class ChatOut(BaseModel):
     trace_id: Optional[str] = None
     clarification: Optional[dict] = None
     message_id: str
+    guest: bool = False
+    saving_enabled: bool = True
+    history_retired: bool = False
 
 
 class ThreadIn(BaseModel):
@@ -80,7 +82,7 @@ class MemoryOut(BaseModel):
     applies_when: str = ""
 
 
-@app.get("/health")
+@router.get("/health")
 def health_check() -> dict[str, str]:
     """Basic health check endpoint."""
     return {
@@ -90,13 +92,13 @@ def health_check() -> dict[str, str]:
     }
 
 
-@app.post("/threads")
+@router.post("/threads")
 def new_thread(body: ThreadIn, svc: Services = Depends(services)) -> dict:
     """Start a new conversation: no short-term context, long-term memory via retrieval."""
     return {"thread_id": svc.assistant.new_thread(body.user_id)}
 
 
-@app.get("/config")
+@router.get("/config")
 def public_config(svc: Services = Depends(services)) -> dict:
     cfg = svc.cfg
     return {"provider": cfg.llm_provider, "mode": cfg.extraction_mode,
@@ -106,7 +108,7 @@ def public_config(svc: Services = Depends(services)) -> dict:
                        "reconciliation": cfg.llm_reconciliation_model or cfg.llm_extraction_model or cfg.llm_model}}
 
 
-@app.post("/threads/{thread_id}/memory-opt-out")
+@router.post("/threads/{thread_id}/memory-opt-out")
 def memory_opt_out(thread_id: str, body: ThreadIn, svc: Services = Depends(services)) -> dict:
     if svc.repo.thread_owner(thread_id) != body.user_id or svc.repo.thread_is_guest(body.user_id, thread_id):
         raise HTTPException(404, "thread not found")
@@ -116,7 +118,7 @@ def memory_opt_out(thread_id: str, body: ThreadIn, svc: Services = Depends(servi
     return {"thread_id": thread_id, "memory_enabled": False, "deleted_count": removed}
 
 
-@app.post("/chat", response_model=ChatOut)
+@router.post("/chat", response_model=ChatOut)
 def chat(body: ChatIn, svc: Services = Depends(services)) -> ChatOut:
     """Send a message. If status == 'clarification_needed', answer by sending the next
     message to the same thread (e.g. "1", "both", "none")."""
@@ -127,15 +129,16 @@ def chat(body: ChatIn, svc: Services = Depends(services)) -> ChatOut:
     except MemoryNotFoundError:
         raise HTTPException(404, "thread not found")
     return ChatOut(thread_id=r.thread_id, reply=r.reply, status=r.status, trace_id=r.trace_id,
-                   clarification=r.clarification, message_id=r.message_id)
+                   clarification=r.clarification, message_id=r.message_id,
+                   guest=r.guest, saving_enabled=r.saving_enabled, history_retired=r.history_retired)
 
 
-@app.get("/threads/{thread_id}/clarification")
+@router.get("/threads/{thread_id}/clarification")
 def pending_clarification(thread_id: str, user_id: str, svc: Services = Depends(services)) -> dict:
     return {"clarification": svc.assistant.pending_clarification(user_id, thread_id)}
 
 
-@app.get("/users/{user_id}/memories", response_model=list[MemoryOut])
+@router.get("/users/{user_id}/memories", response_model=list[MemoryOut])
 def list_memories(user_id: str, svc: Services = Depends(services)) -> list[MemoryOut]:
     return [
         MemoryOut(memory_id=m.memory_id, key=m.canonical_key, value=m.value, kind=m.category,
@@ -146,7 +149,7 @@ def list_memories(user_id: str, svc: Services = Depends(services)) -> list[Memor
     ]
 
 
-@app.delete("/users/{user_id}/memories/{memory_id}")
+@router.delete("/users/{user_id}/memories/{memory_id}")
 def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services)) -> dict:
     """Returns only after the deletion transaction committed."""
     deleted = svc.engine.delete_memories(user_id, [memory_id])
@@ -155,7 +158,7 @@ def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services
     return {"deleted": deleted}
 
 
-@app.delete("/users/{user_id}/memories")
+@router.delete("/users/{user_id}/memories")
 def delete_all_memories(user_id: str, svc: Services = Depends(services)) -> dict:
     with svc.engine.user_lock(user_id):
         n = svc.engine.delete_all(user_id)
@@ -163,7 +166,7 @@ def delete_all_memories(user_id: str, svc: Services = Depends(services)) -> dict
     return {"deleted_count": n}
 
 
-@app.get("/users/{user_id}/traces/{trace_id}")
+@router.get("/users/{user_id}/traces/{trace_id}")
 def get_trace(user_id: str, trace_id: str, svc: Services = Depends(services)) -> dict:
     """Developer trace. Memory ids are resolved against CURRENT records: deleted or
     changed memories show as such; the trace itself never stores memory values."""
@@ -189,21 +192,33 @@ def _job_view(job: dict) -> dict:
     return job
 
 
-@app.get("/users/{user_id}/jobs")
+@router.get("/users/{user_id}/jobs")
 def jobs(user_id: str, svc: Services = Depends(services)) -> list[dict]:
     """Extraction job status (ids, status and error class only)."""
     return [_job_view(j) for j in svc.repo.jobs_with_status(
         "pending", "running", "done", "failed", "cancelled", user_id=user_id)]
 
 
-@app.post("/admin/retry-failed")
+@router.post("/admin/retry-failed")
 def retry_failed(svc: Services = Depends(services)) -> dict:
     """Re-queue extraction jobs that failed on provider errors (max 3 attempts)."""
     return {"requeued": svc.engine.retry_failed_jobs()}
 
 
-@app.post("/admin/flush")
+@router.post("/admin/flush")
 def flush(svc: Services = Depends(services)) -> dict:
     """Wait for background extraction to finish (demo/evaluation only)."""
     svc.engine.flush()
     return {"ok": True, **svc.engine.stats}
+
+
+def create_app(svc: Services | None = None) -> FastAPI:
+    cfg = svc.cfg if svc is not None else settings
+    api = FastAPI(title=cfg.app_name, debug=cfg.debug, lifespan=lifespan)
+    api.state.services = svc
+    api.add_exception_handler(sqlite3.Error, storage_error)
+    api.include_router(router)
+    return api
+
+
+app = create_app()

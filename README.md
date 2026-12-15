@@ -1,18 +1,6 @@
 # Harmony Memory Engine
 
-A stateful, privacy-aware long-term memory layer for conversational AI — built from first principles with **FastAPI**, **LangGraph**, **SQLite**, local **Sentence Transformers (`all-MiniLM-L6-v2`)**, and **Streamlit**.
-
-Harmony automatically extracts durable user facts and preferences across independent conversations, retrieves only context-relevant memories within strict latency and token budgets, safeguards updates against cross-entity corruption, enforces privacy/guest boundaries, and supports verifiable conversational forgetting (`"forget that"`).
-
----
-
-## Core Engineering Highlights
-
-- **Asynchronous extraction, zero-blocking chat**: Retrieval and response generation run synchronously; structured extraction, reconciliation, and atomic SQLite writes execute in a background worker (`extraction_mode="background"`).
-- **Context-aware hybrid retrieval (`<152 ms` p95 chat overhead at 200 memories)**: Combines vectorized NumPy cosine similarity (`all-MiniLM-L6-v2`) with precompiled domain/intent gating (`coding`, `weight`, `volume`, `temperature`, `distance`, `food`, `travel_local`, `business`, `writing`) and bounded standing preferences — without globally lowering similarity thresholds or triggering intrusive personalization.
-- **Verified mutation safety**: `_verify_mutation_target` validates LLM-proposed updates against entity names, sibling slots, unit/coding dimensions, and user-grounded evidence (`inconsistent_target` / `ambiguous_target`), preferring safe no-ops or clarification over corrupting unrelated memories.
-- **Privacy & deletion guarantees**: Enforces `user_id` isolation in parameterized SQL with optimistic concurrency (`revision`), blocks sensitive categories (health, financial, religion, children, credentials) at write time, supports sticky `guest:true` threads and per-thread opt-out, and retires short-term context plus pending jobs upon deletion so forgotten facts cannot resurrect.
-- **No black-box memory frameworks**: All extraction, reconciliation, retrieval, forgetting, and evaluation logic is custom-built and auditable.
+Harmony is a stateful, privacy-aware memory layer for a chat assistant built with **FastAPI**, **LangGraph**, **SQLite**, local **Sentence Transformers (`all-MiniLM-L6-v2`)**, and **Streamlit**. It learns durable user facts and preferences across independent conversations, retrieves relevant context within latency and token budgets, safeguards updates against cross-entity corruption, enforces privacy and guest boundaries, and supports verifiable conversational forgetting (`"forget that"`).
 
 ---
 
@@ -21,56 +9,46 @@ Harmony automatically extracts durable user facts and preferences across indepen
 ```text
 User turn ──▶ FastAPI / Assistant (LangGraph)
                   ├─▶ Guest / Opt-out / Clarification routing (thread checkpointer)
-                  ├─▶ Hybrid Retrieval (SQLite user scope + MiniLM + intent gates)
-                  ├─▶ Response LLM (topical + standing memories under 350-tok budget)
-                  └─▶ Background Worker (async): Extract ─▶ Policy/Grounding ─▶ Reconcile ─▶ Atomic SQLite Commit
+                  ├─▶ Vectorized Hybrid Retrieval (SQLite user scope + MiniLM + applies_when)
+                  ├─▶ Response LLM (topical + standing memories, explicit current override)
+                  └─▶ Background Worker (SQLite queue): Extract ─▶ Policy/Grounding ─▶ Reconcile ─▶ Atomic SQLite Commit
 ```
 
-See [docs/handoff.md](docs/handoff.md) for the complete technical handoff and [docs/architecture.md](docs/architecture.md) for the initial system design.
-
----
-
-## Verified Evaluation & Performance
-
-| Dimension | Measured Result | Reference |
-|---|---|---|
-| **Offline Automated Suite** | **134 passed** (unit, isolation, lifecycle, target guards, MiniLM retrieval, API contracts) | `pytest -q` |
-| **Warm Chat Memory Overhead (`n=10 / 50 / 200`)** | **119.8 / 145.2 / 151.7 ms** p95 (`245.3 ms` p99 at `n=200`, isolated offline) | [eval_latency_20261209T061336.md](evaluation/reports/eval_latency_20261209T061336.md) |
-| **Warm Retrieval Latency (`n=10 / 50 / 200`)** | **25.3 / 110.5 / 127.0 ms** p95 (`HF_HUB_OFFLINE=1`) | [eval_latency_20261209T061336.md](evaluation/reports/eval_latency_20261209T061336.md) |
-| **Gemini Baseline (`gemini-3.5-flash-lite`)** | **12/13** expected retained, **16/18** excluded, **22/25** synthetic, **0** leaks/errors (`85` calls) | [eval_all_20261209T053941.md](evaluation/reports/eval_all_20261209T053941.md) |
-| **Uncached Paid Monthly Cost (est.)** | **\$0.0207–\$0.0243 / user / month** (assuming 60 turns/mo; **\$0** on Gemini Free Tier) | [docs/handoff.md](docs/handoff.md) |
-
-> **Note:** Latest corrective fixes (mutation target verification, scoped forgetting, and batched retrieval) are verified across all **134** offline tests and isolated MiniLM benchmarks; a bounded **18-request** live Gemini regression runner ([scripts/targeted_eval.py](scripts/targeted_eval.py)) is ready and awaits explicit API authorization.
+- **Retrieve:** Active, unexpired, same-user records are scored using vectorized local `all-MiniLM-L6-v2` embeddings (`content` + `applies_when` applicability scope + slot overlap), with no fixed activity taxonomy and explicit current-turn instructions taking precedence over remembered defaults.
+- **Learn & Update:** Fresh user-authored text grounds each atomic proposal (`ADD`, `UPDATE`, `MERGE`, `DELETE`). `_verify_mutation_target` and EOL lifecycle repairs protect unrelated siblings and prevent stale/wrong-alias overwrites. External adjudication runs outside `user_lock`, backed by SQLite optimistic concurrency (`revision`).
+- **Forget & Privacy:** User-scoped parameterized SQLite rejects sensitive categories (health, finances, religion, children, credentials) across values and nested metadata, supports sticky `guest:true` threads and `/memory-opt-out`, and retires short-term context plus pending jobs on deletion so forgotten facts cannot resurface.
 
 ---
 
 ## Quickstart (Windows PowerShell)
 
-No API keys are required to run tests, the scripted lifecycle demo, the latency benchmark, or the Streamlit offline UI.
+Install with Python 3.12 (on macOS/Linux, create `.venv` with `python3.12` and use `.venv/bin/python`). The default Streamlit UI runs scripted demo responses with temporary storage per browser session and requires no API key or weight downloads.
 
 ```powershell
-# 1. Create virtual environment and install dependencies (Python 3.12)
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 2. Run the full offline test suite
-.\.venv\Scripts\python.exe -m pytest -q
-
-# 3. Run the seeded end-to-end lifecycle CLI demo (learn -> retrieve -> update -> forget -> user isolation)
-.\.venv\Scripts\python.exe -m scripts.demo
-
-# 4. Launch the interactive Streamlit UI (defaults to Offline Demo Mode)
-.\.venv\Scripts\python.exe -m streamlit run ui/streamlit_app.py
+.\.venv\Scripts\python.exe -m streamlit run ui/streamlit_app.py --server.address 127.0.0.1
 ```
 
-### Live LLM Mode (Gemini / Configurable Provider)
+1. Click **Try a running preference** to save kilometres.
+2. Start a **New conversation** and ask: *"How far should I run today?"*
+3. Say: *"Actually, use miles for running distances from now on."* Confirm the updated value and revision under **Saved memories**.
+4. Ask *"What do you remember about me?"*, then say *"forget that"* (answer clarification if prompted) and confirm deletion in **Saved memories**.
 
-1. Copy `.env.example` to `.env` and configure `GEMINI_API_KEY` (or your provider key) and model settings.
-2. Start the FastAPI backend:
+Run the scripted FastAPI lifecycle demo in a terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.demo
+```
+
+### FastAPI HTTP Mode & Live LLM Configuration
+
+1. Copy `.env.example` to `.env` and configure provider settings (e.g., `GEMINI_API_KEY`, `LLM_PROVIDER=gemini`, `LLM_ALLOW_INFERENCE=true`) — defaults use `LLM_PROVIDER=mock`.
+2. Start FastAPI on loopback (callers pass `user_id` directly for local evaluation):
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
-3. In the Streamlit sidebar, switch to **Live FastAPI Backend (HTTP)** (and optionally set `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1` once `all-MiniLM-L6-v2` weights are cached locally).
+3. In Streamlit, switch **Connection settings** from **Offline demo** to **FastAPI backend**. Once MiniLM weights are cached, set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to run completely offline.
 
 ---
 
@@ -79,16 +57,35 @@ py -3.12 -m venv .venv
 | Endpoint | Purpose |
 |---|---|
 | `POST /threads` | Create a new user-scoped conversation thread |
-| `POST /chat` | Send a message (`user_id`, optional `thread_id`, `guest:true`) and receive response + `trace_id` |
-| `GET /threads/{id}/clarification` | Poll pending conversational ambiguity options (`1..n`, `all`, `none`) |
-| `POST /threads/{id}/memory-opt-out` | Disable memory and purge conversation-provenance memories |
-| `GET /users/{user_id}/memories` | List active user-scoped memories (`canonical_key`, `value`, `revision`, `expires_at`) |
+| `POST /chat` | Send a turn (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id` |
+| `GET /threads/{id}/clarification` | Fetch active disambiguation options (`1..n`, `all`, `none`) |
+| `POST /threads/{id}/memory-opt-out` | Disable persistence and delete conversation-provenance memories |
+| `GET /users/{user_id}/memories` | List active user memories (`key`, `value`, `kind`, `revision`, `expires_at`, `applies_when`) |
 | `DELETE /users/{user_id}/memories/{memory_id}` | Delete a single memory and retire matching short-term/queued state |
 | `DELETE /users/{user_id}/memories` | Bulk-delete all memories and checkpoints for a user |
 | `GET /users/{user_id}/traces/{trace_id}` | Inspect retrieval scores, active revisions, privacy rejections, and extraction status |
-| `GET /users/{user_id}/jobs` | Monitor background extraction job state (`done`, `failed`, `cancelled`) |
+| `GET /users/{user_id}/jobs` | Monitor background SQLite extraction jobs (`pending`, `running`, `done`, `failed`, `cancelled`) |
 | `GET /config` | View active provider, stage models, and extraction mode |
-| `POST /admin/flush` | Wait for queued background extraction jobs (demo/testing) |
+| `POST /admin/flush` | Drain pending local extraction jobs |
+
+---
+
+## Validation & Limits
+
+Run offline tests (uses local MiniLM where marked; mock/scripted HTTP elsewhere):
+
+```powershell
+$env:HF_HUB_OFFLINE='1'; $env:TRANSFORMERS_OFFLINE='1'
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m evaluation.run_eval --part latency
+```
+
+- **Offline Test Suite:** **202 passed** (`pytest -q`, covering isolation, OCC concurrency, non-blocking `user_lock`, EOL lifecycle repair, sibling selection, privacy/UUID scanning, API contracts, and UI client behavior).
+- **Local Latency (`all-MiniLM-L6-v2`, scripted reply, stopped extraction worker on reply path):**
+  - Clean Dec 15 run (`f5f1e20`, `tracked changes: False`, `93.7 s` cold MiniLM load): warm retrieval p95 = **31.1 / 69.3 / 144.2 ms**, warm chat overhead p95 = **377.1 / 423.8 / 288.0 ms** at `n=10 / 50 / 200` (`n=10` and `n=50` saw warm-up spikes above 300 ms while `n=200` stayed within 300 ms; [eval_latency_20261215T094526.md](evaluation/reports/eval_latency_20261215T094526.md)).
+  - Prior clean baseline on `ba7aac0`: warm chat overhead p95 = **164.7 / 183.2 / 270.0 ms** at `n=10 / 50 / 200` ([eval_latency_20261209T140002.md](evaluation/reports/eval_latency_20261209T140002.md)); Dec 11 audit: **381.7 / 207.7 / 274.2 ms** ([eval_latency_20261211T135202.md](evaluation/reports/eval_latency_20261211T135202.md)).
+- **Live Gemini Runs & Cost:** Last live Pass 2 evaluation (`53deda1`) completed 8/9 synthetic scenarios before an HTTP 503 (`4/11` expected retrieval hits, `1` false positive, `6/6` pure-negative exclusions, `0` leaks). Current post-audit improvements are verified offline; uncached list-price scaling under `$0.02/user/month` remains unverified. See [evaluation/reports/README.md](evaluation/reports/README.md) and [docs/handoff.md](docs/handoff.md).
+- **Boundaries:** Keyword/lexicon privacy guards are conservative and English-centric; local API trusts caller-supplied `user_id` and requires server-side authentication before public deployment. See [docs/architecture.md](docs/architecture.md) and [docs/handoff.md](docs/handoff.md).
 
 ---
 
@@ -97,29 +94,17 @@ py -3.12 -m venv .venv
 ```text
 harmony-memory-engine-main/
 ├── app/
-│   ├── api/            # FastAPI endpoints and request/response schemas
-│   ├── graph/          # LangGraph assistant orchestration and replay harness
-│   ├── llm/            # Provider-agnostic adapters (Gemini, Groq, Mock) + request budget guard
-│   ├── memory/         # Extraction, grounding/privacy policy, reconciliation, hybrid retrieval, forgetting
-│   ├── storage/        # Transactional SQLite repository with optimistic concurrency and user isolation
+│   ├── graph/          # LangGraph assistant routing, interrupts, and dataset replay
+│   ├── llm/            # Provider adapters (Gemini, Groq, Mock, OfflineDemo) + RequestBudget
+│   ├── memory/         # Extraction, privacy policy, reconciliation, retrieval, forgetting
+│   ├── storage/        # Transactional SQLite repository with OCC and user isolation
 │   ├── config.py       # Pydantic environment configuration
-│   ├── main.py         # FastAPI application entrypoint
-│   └── service.py      # Shared dependency composition root
-├── ui/                 # Streamlit app with Offline Demo Mode and Live FastAPI HTTP client
-├── evaluation/         # Chronological replay harness, metrics, frozen annotations, and preserved reports
-├── scripts/            # CLI lifecycle demo (demo.py), smoke check (smoke_gemini.py), targeted eval runner
-├── tests/              # 134 deterministic offline tests
+│   ├── main.py         # FastAPI router and ASGI app entrypoint
+│   └── service.py      # Shared dependency wiring
+├── ui/                 # Streamlit app, API client, and offline demo backend
+├── evaluation/         # Chronological replay harness, metrics, annotations, and preserved reports
+├── scripts/            # CLI lifecycle demo and bounded evaluation runners
+├── tests/              # 202 automated offline tests
 ├── docs/               # Architecture proposal (architecture.md) and technical handoff (handoff.md)
 └── sessions/           # Unedited coding-agent session logs
 ```
-
----
-
-## Additional Benchmarks & Documentation
-
-- **Isolated local latency benchmark**:
-  ```powershell
-  $env:HF_HUB_OFFLINE='1'; $env:TRANSFORMERS_OFFLINE='1'
-  .\.venv\Scripts\python.exe -m evaluation.run_eval --part latency
-  ```
-- **Documentation & Reports**: [docs/handoff.md](docs/handoff.md) · [docs/architecture.md](docs/architecture.md) · [evaluation/reports/README.md](evaluation/reports/README.md)
