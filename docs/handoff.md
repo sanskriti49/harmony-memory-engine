@@ -140,7 +140,7 @@ Text inference is documented on the providers' free tiers, subject to account av
 
 ## Git and submission records
 
-Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`. The merge retains the corrective working tree. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`. No remote was pushed.
+Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`, and `main` merges the full generalization, audit, UI, and cleanup history via `--no-ff` without squashing. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`.
 
 All three Harmony Codex JSONL files (`2` from December 9 and `1` from December 11) are archived in `sessions/codex/` and verified SHA-256 identical against their sources in `~/.codex/sessions/` with zero leaked API keys or passwords.
 
@@ -148,7 +148,7 @@ The tracked Claude JSONL in `sessions/` contains 1,072 records (`secret_hits=0`)
 
 Both Harmony Antigravity SQLite files (`1c976bc1-ffa7-44d4-91ae-a6e39a67a07f.db` and browser-test subagent `9815d299-e71c-4cf7-abe2-598ed36df7f6.db`) are cleanly snapshotted via SQLite backup in `sessions/antigravity/` and pass `PRAGMA integrity_check = ok`. On the installed Antigravity desktop app (2.39.0), the conversation menu, sidebar context menu, and command palette offered no separate UI export option, so the raw SQLite conversation databases under `~/.gemini/antigravity/conversations/` serve as the complete archive per assignment fallback instructions.
 
-Review/confirm private repository visibility and reviewer access before pushing `main` (`git push origin main`).
+Confirm GitHub repository visibility remains **Private** and grant reviewer access when sharing `main`.
 
 
 ## Corrective pass (mutation safety, retrieval, forgetting, latency & cost)
