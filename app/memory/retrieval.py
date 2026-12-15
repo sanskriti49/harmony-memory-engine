@@ -200,7 +200,6 @@ def retrieve(
         if len(fam_items) == 1:
             topical_dedup.extend(fam_items)
             continue
-        # Compare value + leaf stems only so shared prefix tokens do not cause false collisions.
         fam_stems = [
             (s, (content_stems(s.memory.value) | content_stems(" ".join(s.memory.canonical_key.split(".")[2:]))) - _PREF_FILLER)
             for s in fam_items

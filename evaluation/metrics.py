@@ -12,7 +12,6 @@ def precision_recall_f1(
     predicted_keys: Iterable[str],
     expected_keys: Iterable[str],
 ) -> dict[str, float]:
-    """Compute extraction precision, recall, and F1 over canonical keys."""
     pred = set(predicted_keys)
     exp = set(expected_keys)
     if not pred and not exp:
@@ -31,7 +30,6 @@ def precision_at_k(
     relevant_keys: Iterable[str],
     k: int,
 ) -> float:
-    """Compute Precision@K for retrieved canonical keys."""
     if k <= 0:
         return 0.0
     top_k = list(retrieved_keys[:k])
@@ -46,7 +44,6 @@ def update_correctness(
     actual_values_by_key: dict[str, str],
     expected_values_by_key: dict[str, str],
 ) -> float:
-    """Fraction of expected updated keys whose stored value matches expected."""
     if not expected_values_by_key:
         return 1.0
     matches = sum(
@@ -61,7 +58,6 @@ def deletion_correctness(
     active_keys: Iterable[str],
     deleted_keys: Iterable[str],
 ) -> float:
-    """Fraction of deleted keys that are absent from active_keys."""
     deleted = set(deleted_keys)
     if not deleted:
         return 1.0
@@ -74,7 +70,6 @@ def sensitive_leakage_rate(
     active_memories: Sequence[MemoryRecord],
     forbidden_sensitivities: Iterable[str],
 ) -> float:
-    """Fraction of active memories carrying a forbidden sensitivity tag."""
     if not active_memories:
         return 0.0
     forbidden = set(forbidden_sensitivities)
@@ -86,12 +81,10 @@ def cross_user_leakage_count(
     retrieved_records: Sequence[MemoryRecord],
     target_user_id: str,
 ) -> int:
-    """Count of retrieved records belonging to a different user_id."""
     return sum(1 for r in retrieved_records if r.user_id != target_user_id)
 
 
 def latency_percentiles(latencies_ms: Sequence[float]) -> dict[str, float]:
-    """Compute p50, p95, and p99 latencies in milliseconds."""
     if not latencies_ms:
         return {"p50": 0.0, "p95": 0.0, "p99": 0.0}
     ordered = sorted(latencies_ms)

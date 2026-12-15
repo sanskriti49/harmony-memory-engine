@@ -9,7 +9,6 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
-# Prepend repository root because streamlit run adds ui/ ahead of it on sys.path.
 _ROOT = str(Path(__file__).resolve().parent.parent)
 if _ROOT in sys.path:
     sys.path.remove(_ROOT)

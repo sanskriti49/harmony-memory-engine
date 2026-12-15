@@ -12,7 +12,6 @@ from evaluation.harness import ReplayHarness
 
 
 class _NoOpEngine:
-    """Minimal test double for verifying ReplayHarness wiring."""
 
     def __init__(self, repo: SQLiteMemoryRepository) -> None:
         self.repo = repo

@@ -142,7 +142,6 @@ class RequestBudget:
                     wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
                     if wait <= 0:
                         break
-                    # Include OS timer slack so observed spacing never falls short of min_interval_s.
                     time.sleep(wait + 0.005)
             self._last_request_at = time.monotonic()
             self._start_times.append(self._last_request_at)

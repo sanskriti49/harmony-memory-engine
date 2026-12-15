@@ -1,10 +1,4 @@
-"""Structured LLM extraction + first-pass reconciliation proposals.
-
-One compact call per user turn (or per batch of new user messages) returns
-operation *proposals* against a small, locally pre-selected set of the user's
-existing memories (referenced by short aliases, never raw ids). Deterministic
-code in reconcile.py validates and executes them.
-"""
+"""Structured extraction and slot-collision adjudication prompts."""
 
 from __future__ import annotations
 
@@ -50,7 +44,6 @@ class Proposal(BaseModel):
     @field_validator("value", "applies_when", "evidence")
     @classmethod
     def _norm_space(cls, v: str) -> str:
-        # Normalize narrow and non-breaking spaces before matching evidence.
         return re.sub(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]", " ", v or "").strip()
 
     @field_validator("sensitive", mode="before")

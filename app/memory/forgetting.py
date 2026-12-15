@@ -1,14 +1,4 @@
-"""Resolve conversational deletion requests to concrete, user-owned memory ids.
-
-- "forget that" / "don't remember that": the referent is what the user said
-  most recently in this thread, found via provenance (memory -> source message),
-  not via text similarity. Several plausible targets -> clarification.
-- "forget my address" / "forget everything about my previous job": semantic +
-  lexical candidate matching, then (if available) a small LLM call that may only
-  choose among the candidate aliases. Without an LLM, only an unambiguous single
-  match is deleted; otherwise we ask.
-Provider errors never cause a deletion; they degrade to clarification.
-"""
+"""Conversational deletion target resolution for user-scoped memories."""
 
 from __future__ import annotations
 

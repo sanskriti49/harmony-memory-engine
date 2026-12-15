@@ -1,17 +1,4 @@
-"""Real-model evaluation of the Harmony memory engine.
-
-    python -m evaluation.run_eval --provider groq --model openai/gpt-oss-120b --part all
-
-Parts:
-  dataset    replay conversations.jsonl chronologically through the assistant graph;
-             retrieval is checked BEFORE each conversation is processed (as of its
-             start time); final state is checked against independent annotations.
-  synthetic  independent multi-thread scenarios (evaluation/annotations/synthetic_scenarios.json).
-  latency    memory-overhead benchmark with the real local embedding model (no LLM).
-
-The provider used is recorded in the report. A mock provider is refused here:
-mocked runs belong in tests/, not in an evaluation report.
-"""
+"""Evaluation CLI for dataset replay, synthetic suites, and local latency."""
 
 from __future__ import annotations
 

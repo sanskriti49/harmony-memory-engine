@@ -1,10 +1,4 @@
-"""Provider-neutral LLM interface with structured-output validation.
-
-Failure semantics (never conflated with a legitimate empty result):
-- LLMUnavailableError: transport failure, timeout, auth, rate limit after retries.
-- LLMInvalidOutputError: the model answered but not with valid structured output.
-Callers must treat both as "no decision" and must not mutate memory on them.
-"""
+"""Provider-neutral LLM protocol and structured output helpers."""
 
 from __future__ import annotations
 
@@ -23,15 +17,15 @@ _turn_usage: ContextVar[dict | None] = ContextVar("turn_usage", default=None)
 
 
 class LLMError(Exception):
-    """Base class for provider failures."""
+    pass
 
 
 class LLMUnavailableError(LLMError):
-    """Provider could not be reached or refused the request."""
+    pass
 
 
 class LLMInvalidOutputError(LLMError):
-    """Provider returned output that failed schema validation."""
+    pass
 
 
 @dataclass

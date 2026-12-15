@@ -1,19 +1,4 @@
-"""LangGraph assistant workflow.
-
-Three kinds of state are kept apart:
-1. Graph execution state (ephemeral): `TurnContext`, passed as LangGraph runtime
-   context. It holds the message text, retrieved memory values, LLM proposals and
-   the generated reply. Runtime context is NEVER checkpointed.
-2. Conversation-thread state (checkpointed per thread): `ThreadState` holds only
-   identifiers and routing data (turn counter, pending clarification option ids,
-   ids of memories used last turn). The transcript lives in the repository's
-   `messages` table, scoped to (user, thread).
-3. Persistent user memory: the SQLite memory store, shared across threads and
-   reached only through MemoryEngine.
-
-A new thread therefore gets long-term memory via retrieval but none of another
-thread's short-term state.
-"""
+"""LangGraph assistant workflow and thread-isolated turn execution."""
 
 from __future__ import annotations
 
@@ -120,7 +105,6 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
     """Ask which memory to forget; resumes with the user's actual next message."""
     pending = state.get("pending") or {}
     options: list[str] = list(pending.get("options", []))
-    # Checkpoint only memory IDs so labels stay fresh and privacy-screened.
     revisions = pending.get("revisions") or {}
     interrupt({"type": "clarify_forget", "options": options, "revisions": revisions})
     c = _ctx(runtime)
@@ -206,7 +190,6 @@ def inspect_memories(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         reply = ("Here's what I remember about you:\n" + "\n".join(lines)
                  + "\nYou can ask me to forget any of these.")
     c.scratch["reply"] = reply
-    # Omit memory listings from the transcript so later deletions leave no copy.
     c.scratch["reply_persist"] = f"[listed {len(recs)} saved memories]"
     c.scratch["inspected_ids"] = [r.memory_id for r in recs]
     return {"route": "done", "last_memory_ids": [r.memory_id for r in recs]}
@@ -560,7 +543,6 @@ class Assistant:
             msg = self.engine.record_message(user_id, thread_id, "user", text,
                                              observed_at, message_id=message_id)
             if msg["existing"] or msg["redacted"]:
-                # Skip already-processed messages so duplicate delivery remains idempotent.
                 return TurnResult(thread_id, None, "duplicate", message_id=msg["message_id"], guest=guest,
                                   saving_enabled=not (guest or no_store), history_retired=history_retired)
             if not guest and not is_injection_source(text):

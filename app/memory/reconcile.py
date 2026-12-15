@@ -1,14 +1,4 @@
-"""Deterministic validation and reconciliation of LLM proposals.
-
-The LLM proposes; this module decides what is allowed to happen:
-- evidence must be grounded in user-authored text of this batch,
-- targets must be aliases of this user's pre-selected memories,
-- every persisted field passes the privacy policy (including merged values),
-- temporary items need a validity date; already-expired ones are dropped,
-- ADDs colliding with an existing slot are resolved lexically/semantically
-  first and only then by a small LLM adjudication call.
-Rejections are recorded as reason codes only (no candidate content).
-"""
+"""Deterministic validation and reconciliation of memory proposals."""
 
 from __future__ import annotations
 

@@ -25,7 +25,6 @@ class UserSessionState:
     conversation_generation: int = 0
 
     def switch_user(self, new_user_id: str) -> None:
-        """Discard previous user's visible messages, pending question, and trace selection."""
         cleaned = new_user_id.strip() or "alice"
         if cleaned == self.user_id:
             return
@@ -38,7 +37,6 @@ class UserSessionState:
             self.start_new_thread()
 
     def start_new_thread(self, new_thread_id: Optional[str] = None) -> None:
-        """Start a fresh conversation thread for the current user."""
         self.thread_id = new_thread_id
         self.guest_mode = False
         self.saving_enabled = True

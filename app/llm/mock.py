@@ -1,8 +1,4 @@
-"""Deterministic scripted provider for integration tests ONLY.
-
-It has no intelligence: each call pops the next scripted response for its
-purpose. It is never selected implicitly; evaluation reports state the provider.
-"""
+"""Deterministic scripted LLM provider for offline tests."""
 
 from __future__ import annotations
 

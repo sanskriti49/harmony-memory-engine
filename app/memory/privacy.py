@@ -1,10 +1,4 @@
-"""Independent deterministic screen for durable memory fields.
-
-Recognize credential formats, disclosure constructions and high-risk category
-signals. The extraction label is a second source of evidence. Ambiguous
-personal disclosures can be refused. This policy is intentionally incomplete
-across languages and paraphrases.
-"""
+"""Sensitivity and prompt-injection checks for durable memory fields."""
 
 from __future__ import annotations
 

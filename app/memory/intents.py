@@ -1,9 +1,4 @@
-"""Deterministic, conservative detection of memory-management commands.
-
-Only imperative forms trigger commands ("forget my address", "can you delete
-that"); descriptive uses ("I always forget my keys") do not. Everything else is
-ordinary chat. Kept rule-based on purpose: zero latency, zero cost, auditable.
-"""
+"""Rule-based detection of memory management commands."""
 
 from __future__ import annotations
 

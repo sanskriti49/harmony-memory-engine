@@ -1,9 +1,4 @@
-"""FastAPI application. Every route goes through the same Services instance
-(MemoryEngine + Assistant graph), so API and chat share policy and persistence.
-
-Authentication is out of scope: `user_id` is taken from the request. In
-production it must come from the authenticated session, never the client body.
-"""
+"""FastAPI application and REST API endpoints."""
 
 from __future__ import annotations
 
@@ -84,7 +79,6 @@ class MemoryOut(BaseModel):
 
 @router.get("/health")
 def health_check() -> dict[str, str]:
-    """Basic health check endpoint."""
     return {
         "status": "ok",
         "app": settings.app_name,
@@ -94,7 +88,6 @@ def health_check() -> dict[str, str]:
 
 @router.post("/threads")
 def new_thread(body: ThreadIn, svc: Services = Depends(services)) -> dict:
-    """Start a new conversation: no short-term context, long-term memory via retrieval."""
     return {"thread_id": svc.assistant.new_thread(body.user_id)}
 
 
@@ -151,7 +144,6 @@ def list_memories(user_id: str, svc: Services = Depends(services)) -> list[Memor
 
 @router.delete("/users/{user_id}/memories/{memory_id}")
 def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services)) -> dict:
-    """Returns only after the deletion transaction committed."""
     deleted = svc.engine.delete_memories(user_id, [memory_id])
     if not deleted:
         raise HTTPException(404, "memory not found")
@@ -194,20 +186,17 @@ def _job_view(job: dict) -> dict:
 
 @router.get("/users/{user_id}/jobs")
 def jobs(user_id: str, svc: Services = Depends(services)) -> list[dict]:
-    """Extraction job status (ids, status and error class only)."""
     return [_job_view(j) for j in svc.repo.jobs_with_status(
         "pending", "running", "done", "failed", "cancelled", user_id=user_id)]
 
 
 @router.post("/admin/retry-failed")
 def retry_failed(svc: Services = Depends(services)) -> dict:
-    """Re-queue extraction jobs that failed on provider errors (max 3 attempts)."""
     return {"requeued": svc.engine.retry_failed_jobs()}
 
 
 @router.post("/admin/flush")
 def flush(svc: Services = Depends(services)) -> dict:
-    """Wait for background extraction to finish (demo/evaluation only)."""
     svc.engine.flush()
     return {"ok": True, **svc.engine.stats}
 

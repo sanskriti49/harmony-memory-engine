@@ -17,7 +17,6 @@ from evaluation.metrics import latency_percentiles
 
 
 class MemoryEngineProtocol(Protocol):
-    """Interface that future memory engine implementations must satisfy for evaluation."""
 
     def retrieve(
         self, user_id: str, query: str, k: int = 5, now: Optional[datetime] = None
@@ -31,7 +30,6 @@ class MemoryEngineProtocol(Protocol):
 
 
 class ConversationStepSnapshot(BaseModel):
-    """State captured after replaying a single conversation."""
 
     conversation_id: str
     user_id: str
@@ -42,7 +40,6 @@ class ConversationStepSnapshot(BaseModel):
 
 
 class EvaluationReport(BaseModel):
-    """Machine-readable report produced by ReplayHarness."""
 
     dataset_path: str
     total_conversations: int

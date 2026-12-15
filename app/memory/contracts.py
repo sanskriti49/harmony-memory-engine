@@ -1,18 +1,4 @@
-"""Shared typed contracts for the Harmony memory engine.
-
-Invariant boundaries:
-- Repository-guaranteed invariants:
-  * Strict user_id isolation on every read, update, and delete.
-  * Optimistic concurrency control via monotonic `revision` checks.
-  * Transactional atomicity for single and conditional mutations.
-  * Unique `(user_id, canonical_key)` enforcement for active memories.
-  * Idempotent ingestion checkpoints keyed by `(user_id, conversation_id)`.
-- Intelligence & policy-layer invariants (app/memory/*):
-  * Semantic deduplication, conflict resolution, and operation selection.
-  * Sensitive-information classification and legal/privacy policy enforcement.
-  * Natural-language deletion target resolution and clarification prompts.
-  * Relevance ranking and anti-creepiness filtering.
-"""
+"""Typed memory operation and repository data contracts."""
 
 from __future__ import annotations
 
@@ -24,7 +10,6 @@ from pydantic import BaseModel, Field
 
 
 class OperationType(str, Enum):
-    """Supported memory lifecycle operations."""
 
     ADD = "ADD"
     UPDATE = "UPDATE"
@@ -35,7 +20,6 @@ class OperationType(str, Enum):
 
 
 class MemoryRecord(BaseModel):
-    """Persisted user-scoped memory record."""
 
     memory_id: str
     user_id: str
@@ -56,7 +40,6 @@ class MemoryRecord(BaseModel):
 
 
 class MemoryCandidate(BaseModel):
-    """Unpersisted candidate memory produced by extraction."""
 
     canonical_key: str
     value: str
@@ -74,7 +57,6 @@ class MemoryCandidate(BaseModel):
 
 
 class MemoryOperation(BaseModel):
-    """Validated operation to be executed against the memory repository."""
 
     operation: OperationType
     user_id: str
@@ -85,14 +67,12 @@ class MemoryOperation(BaseModel):
 
 
 class RetrievalResult(BaseModel):
-    """A retrieved memory paired with its relevance score."""
 
     memory: MemoryRecord
     score: float = 0.0
 
 
 class OperationResult(BaseModel):
-    """Outcome of executing a MemoryOperation."""
 
     success: bool
     operation: OperationType

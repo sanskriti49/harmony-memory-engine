@@ -1,9 +1,4 @@
-"""Local embedding providers.
-
-SentenceTransformerEmbedder is the real model (loaded once per process).
-HashingEmbedder is a deterministic bag-of-words stand-in for fast unit tests;
-it must be selected explicitly and is never used as a silent fallback.
-"""
+"""Local SentenceTransformer and deterministic test embedders."""
 
 from __future__ import annotations
 

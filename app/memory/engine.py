@@ -261,7 +261,6 @@ class MemoryEngine:
         if batch.skipped_reason:
             return WriteReport(skipped_reason=batch.skipped_reason,
                                error="source_unavailable" if batch.skipped_reason == "source_unavailable" else None)
-        # Keep external adjudication outside user_lock so slow HTTP calls do not block foreground requests.
         batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
         current_by_id = {r.memory_id: r for r in batch.all_records}
         batch.alias_map = {

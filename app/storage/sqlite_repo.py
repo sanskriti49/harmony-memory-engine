@@ -31,23 +31,22 @@ _SOURCE_REFERENCE = re.compile(
 
 
 class RepositoryError(Exception):
-    """Base exception for memory repository errors."""
+    pass
 
 
 class DuplicateKeyError(RepositoryError):
-    """Raised when creating a memory with an existing (user_id, canonical_key)."""
+    pass
 
 
 class StaleRevisionError(RepositoryError):
-    """Raised when an optimistic concurrency revision check fails."""
+    pass
 
 
 class MemoryNotFoundError(RepositoryError):
-    """Raised when a target memory does not exist for the given user_id."""
+    pass
 
 
 class WriteRejectedError(RepositoryError):
-    """Raised when a guarded write is refused (forgotten source, do-not-store, stale data)."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -299,7 +298,6 @@ class SQLiteMemoryRepository:
     def _persistable(key: str, value: str, category: str, sensitivity: str, metadata: dict) -> bool:
         fields = [key, value, category]
         provenance = metadata.get("provenance")
-        # Exempt opaque UUID message IDs in provenance whose digits may resemble credentials.
         if isinstance(provenance, list):
             metadata = dict(metadata, provenance=[
                 mid for mid in provenance if not (isinstance(mid, str) and _SOURCE_REFERENCE.fullmatch(mid))
@@ -434,7 +432,6 @@ class SQLiteMemoryRepository:
         )
 
     def get_by_id(self, user_id: str, memory_id: str) -> Optional[MemoryRecord]:
-        """Fetch a memory by ID, strictly scoped to user_id."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM memories WHERE user_id = ? AND memory_id = ?;",
@@ -443,7 +440,6 @@ class SQLiteMemoryRepository:
         return self._row_to_record(row) if row else None
 
     def get_by_key(self, user_id: str, canonical_key: str) -> Optional[MemoryRecord]:
-        """Fetch a memory by canonical_key, strictly scoped to user_id."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM memories WHERE user_id = ? AND canonical_key = ?;",
@@ -457,7 +453,6 @@ class SQLiteMemoryRepository:
         include_expired: bool = False,
         now: Optional[datetime] = None,
     ) -> list[MemoryRecord]:
-        """List memories belonging to user_id, optionally excluding expired records."""
         current_iso = _to_iso_us(now or _utc_now())
         with self._connect() as conn:
             if include_expired:
@@ -479,7 +474,6 @@ class SQLiteMemoryRepository:
         return [self._row_to_record(r) for r in rows]
 
     def get_revision(self, user_id: str, memory_id: str) -> Optional[int]:
-        """Return the current revision of a user's memory, or None if not found."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT revision FROM memories WHERE user_id = ? AND memory_id = ?;",
@@ -620,7 +614,6 @@ class SQLiteMemoryRepository:
         memory_id: str,
         expected_revision: Optional[int] = None,
     ) -> bool:
-        """Delete a single memory scoped to user_id, optionally checking revision."""
         with self.transaction() as conn:
             if expected_revision is not None:
                 existing = conn.execute(
@@ -645,7 +638,6 @@ class SQLiteMemoryRepository:
             return cursor.rowcount > 0
 
     def delete_user_memories(self, user_id: str) -> int:
-        """Bulk-delete all memories belonging to user_id. Returns deleted count."""
         with self.transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM memories WHERE user_id = ?;",
@@ -658,7 +650,6 @@ class SQLiteMemoryRepository:
         user_id: Optional[str] = None,
         now: Optional[datetime] = None,
     ) -> int:
-        """Delete expired memories, optionally scoped to a single user_id."""
         current_iso = _to_iso(now or _utc_now())
         with self.transaction() as conn:
             if user_id is not None:
@@ -674,7 +665,6 @@ class SQLiteMemoryRepository:
             return cursor.rowcount
 
     def execute_operation(self, op: MemoryOperation) -> OperationResult:
-        """Execute a validated MemoryOperation transactionally."""
         try:
             if op.operation == OperationType.ADD:
                 if op.candidate is None:
@@ -746,7 +736,6 @@ class SQLiteMemoryRepository:
             )
 
     def get_checkpoint(self, user_id: str, conversation_id: str) -> Optional[dict[str, Any]]:
-        """Return checkpoint state for (user_id, conversation_id), if any."""
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -771,7 +760,6 @@ class SQLiteMemoryRepository:
         last_message_index: int,
         do_not_store: bool = False,
     ) -> None:
-        """Record idempotent processing progress for a conversation."""
         ts = _to_iso(_utc_now())
         with self.transaction() as conn:
             conn.execute(
@@ -1219,7 +1207,6 @@ class SQLiteMemoryRepository:
                     raise MemoryNotFoundError(target_memory_id)
                 cur_obs = existing["source_observed_at"]
                 if cur_obs and _to_iso_us(candidate.source_observed_at) < cur_obs:  # type: ignore[arg-type]
-                    # Reject out-of-order writes older than persisted state.
                     raise WriteRejectedError("older_than_current")
                 meta = json.loads(existing["metadata_json"] or "{}")
                 new_meta = self._candidate_metadata(candidate)

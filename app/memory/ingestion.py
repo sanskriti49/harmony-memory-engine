@@ -14,7 +14,6 @@ from app.storage.sqlite_repo import SQLiteMemoryRepository
 
 
 class ConversationMessage(BaseModel):
-    """Single message within a conversation."""
 
     role: Literal["user", "assistant"]
     content: str
@@ -27,7 +26,6 @@ class ConversationMessage(BaseModel):
 
 
 class ConversationRecord(BaseModel):
-    """Validated conversation record from JSONL."""
 
     conversation_id: str
     user_id: str
@@ -37,7 +35,6 @@ class ConversationRecord(BaseModel):
 
 @dataclass
 class ParseErrorRecord:
-    """Explicit record of a malformed JSONL line."""
 
     line_number: int
     raw_line: str
@@ -46,7 +43,6 @@ class ParseErrorRecord:
 
 @dataclass
 class ParsedDataset:
-    """Result of parsing a JSONL conversation file."""
 
     conversations: list[ConversationRecord]
     errors: list[ParseErrorRecord]
@@ -138,7 +134,6 @@ def mark_conversation_processed(
     last_message_index: Optional[int] = None,
     do_not_store: bool = False,
 ) -> None:
-    """Update the idempotency checkpoint for a conversation."""
     if last_message_index is None:
         last_message_index = (
             conversation.messages[-1].message_index if conversation.messages else -1
