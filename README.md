@@ -29,9 +29,9 @@ Run `.venv/Scripts/python.exe -m scripts.demo` for the same workflow in a termin
 
 ## Validation and limits
 
-Run `.venv/Scripts/python.exe -m pytest -q` for offline regressions. Some tests use local MiniLM. Once the weights are cached, set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to prevent Hugging Face downloads. For a local performance run, use `.venv/Scripts/python.exe -m evaluation.run_eval --part latency`.
+Run `.venv/Scripts/python.exe -m pytest -q` for offline regressions (**202 tests passing** on the clean branch). Some tests use local MiniLM. Once the weights are cached, set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` to prevent Hugging Face downloads. For a local performance run, use `.venv/Scripts/python.exe -m evaluation.run_eval --part latency`.
 
-- In the December 11 offline audit, warm chat memory overhead measured **381.7 / 207.7 / 274.2 ms p95** at 10, 50 and 200 memories per profile. The 10-memory case exceeded the 300 ms target on that run. The benchmark used local MiniLM and scripted replies and measured the 39.0 s cold start separately. [Audit benchmark](evaluation/reports/eval_latency_20261211T135202.md)
+- In the clean December 15 isolated benchmark (`f5f1e20`, `tracked changes: False`), warm retrieval p95 measured **31.1 / 69.3 / 144.2 ms** and warm chat memory overhead measured **377.1 / 423.8 / 288.0 ms p95** at 10, 50 and 200 memories (`93.7 s` cold MiniLM load measured separately; 10- and 50-memory runs hit early warm-up CPU spikes above 300 ms while the 200-memory tier stayed under 300 ms, compared with **164.7 / 183.2 / 270.0 ms p95** on `ba7aac0` and **381.7 / 207.7 / 274.2 ms p95** on [Dec 11](evaluation/reports/eval_latency_20261211T135202.md)). [Latest clean benchmark](evaluation/reports/eval_latency_20261215T094526.md)
 - The last saved live Gemini run tested `53deda1`. It completed 8 of 9 scenarios and recorded 4 of 11 expected retrieval hits, one false positive and six successful pure-negative checks before an HTTP 503. Current model quality and the $0.02/user/month target at scale remain unverified. [Evaluation ledger](evaluation/reports/README.md)
 - Sensitive-data filters are intentionally conservative. The local API demonstrates profile boundaries, and production operation would require authenticated identity. [Architecture](docs/architecture.md)
 

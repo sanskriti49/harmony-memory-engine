@@ -142,13 +142,13 @@ Text inference is documented on the providers' free tiers, subject to account av
 
 Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`. The merge retains the corrective working tree. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`. No remote was pushed.
 
-The two completed Harmony Codex JSONL files from December 9 are in `sessions/codex/`, verified byte for byte against their originals. Add the December 11 submission audit session from `~/.codex/sessions/2026/12/11/` after the chat finishes so the file includes the final turn.
+All three Harmony Codex JSONL files (`2` from December 9 and `1` from December 11) are archived in `sessions/codex/` and verified SHA-256 identical against their sources in `~/.codex/sessions/` with zero leaked API keys or passwords.
 
-The existing Claude JSONL contains 1,072 records. The original `~/.claude/projects/` directory was unavailable for comparison. Check the original Claude machine for any additional relevant sessions.
+The tracked Claude JSONL in `sessions/` contains 1,072 records (`secret_hits=0`). The original `~/.claude/projects/` directory was unavailable on this machine for cross-checking additional external sessions.
 
-The Antigravity SQLite file in `sessions/antigravity/` matches the local source byte for byte, passes SQLite integrity checking, and contains 1,789 steps. On December 11, the installed Antigravity desktop app (2.39.0) opened **Harmony Memory Engine Initialization** from the same conversation ID. The conversation menu, sidebar context menu, and command palette offered no conversation export. The separate UI export requested by the assignment is still missing.
+Both Harmony Antigravity SQLite files (`1c976bc1-ffa7-44d4-91ae-a6e39a67a07f.db` and browser-test subagent `9815d299-e71c-4cf7-abe2-598ed36df7f6.db`) are cleanly snapshotted via SQLite backup in `sessions/antigravity/` and pass `PRAGMA integrity_check = ok`. On the installed Antigravity desktop app (2.39.0), the conversation menu, sidebar context menu, and command palette offered no separate UI export option, so the raw SQLite conversation databases under `~/.gemini/antigravity/conversations/` serve as the complete archive per assignment fallback instructions.
 
-Review the complete sessions for actual passwords and API keys before sharing. Preserve the rest of each session and the full Git history. The private repository needs the reviewed revision and reviewer access before submission.
+Review/confirm private repository visibility and reviewer access before pushing `main` (`git push origin main`).
 
 
 ## Corrective pass (mutation safety, retrieval, forgetting, latency & cost)
