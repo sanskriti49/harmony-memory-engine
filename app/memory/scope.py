@@ -18,7 +18,6 @@ _SEPARATORS = re.compile(r"[._]+")
 _UNIT_SLOT = re.compile(r"\b(?:units?|measurements?)\b", re.I)
 _UNIT_ASSERTION = re.compile(r"\b(?:prefers?|measures?|weighs?|thinks? in|uses?)\b", re.I)
 
-# Bounded measurement dimensions, shared by retrieval and mutation validation.
 _UNITS = {
     "mass": r"grams?|kilograms?|kg|ounces?|pounds?|lbs",
     "temperature": r"celsius|fahrenheit|kelvin",
@@ -76,7 +75,6 @@ def validate_applies_when(
         return text, "explicit"
     if is_unconditional_scope(text):
         return "", "invalid_unconditional_scope"
-    # Strip conversational meta-chatter prefixes that dilute scope embeddings without adding conditionality.
     text = re.sub(
         r"^(?:when\s+)?(?:discussing|talking\s+about|asking\s+about)\s+(?:the\s+)?",
         "",

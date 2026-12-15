@@ -31,7 +31,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
     emb = SentenceTransformerEmbedder("all-MiniLM-L6-v2")
     svc = make_services(embedder=emb)
     try:
-        # 1. Exact live-extracted Sc.7 & Sc.8 scoped records + unfamiliar crafts
         _say(
             svc,
             "I own SpokeWorks bicycle workshop and I'm writing screenplay Brass Lantern and weigh flour in grams.",
@@ -81,7 +80,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
                  evidence="Edinburgh etch on copper plates"),
         )
 
-        # Dual corroboration recovers business workshop & blind detective screenplay misses
         shop_keys = {r.memory.canonical_key for r in svc.engine.retrieve(
             "u", "We took a loan for a new wheel-truing stand—can you draft a simple workshop cash-flow sheet?"
         )}
@@ -94,7 +92,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
         assert "project.writing.details" in act_keys
         assert "work.business_name" not in act_keys
 
-        # Unfamiliar domains recovered via dual corroboration without threshold loosening
         assert "pottery.glaze_schedule" in {
             r.memory.canonical_key for r in svc.engine.retrieve(
                 "u", "Can you suggest a ramp-hold temperature curve for my next stoneware bisque and glaze batch?"
@@ -106,7 +103,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
             )
         }
 
-        # Pure negatives remain empty
         for neg_q in (
             "Recommend three acclaimed fantasy movies to watch tonight.",
             "Explain how camera ISO affects shutter speed in general.",
@@ -116,7 +112,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
             topical = [r for r in svc.engine.retrieve("u", neg_q) if r.memory.category != "communication_preference"]
             assert topical == [], f"Unexpected hit on negative {neg_q!r}: {[r.memory.canonical_key for r in topical]}"
 
-        # Sibling disambiguation on conditional metering family
         cathedral = {r.memory.canonical_key for r in svc.engine.retrieve("u", "How should I meter when shooting sunlit cathedral facades?")}
         assert "photography.metering_preference.architectural_exteriors" in cathedral
         assert "photography.metering_preference.street_candids" not in cathedral
@@ -125,7 +120,6 @@ def test_minilm_dual_corroboration_sibling_disambiguation_and_override(make_serv
         assert "photography.metering_preference.street_candids" in market
         assert "photography.metering_preference.architectural_exteriors" not in market
 
-        # Reply override ("In this next reply only") suppresses crisp two-sentence style, then restores afterward
         override = svc.engine.retrieve(
             "u",
             "In this next reply only, give me a detailed markdown comparison table of darkroom timers vs digital metronomes.",
@@ -166,8 +160,6 @@ def test_group_forgetting_authorizes_linked_siblings_with_minilm(make_services):
                  evidence="fellowship essay focuses on wooden recital halls"),
             thread=t1.thread_id,
         )
-        # Forget resolver chooses both fellowship records; MiniLM score for essay topic is ~0.411 (<0.42),
-        # yet grounded sibling authorization now commits cleanly without forcing clarify.
         res = _say(
             svc,
             "Forget everything about my Horizon fellowship application.",
@@ -191,7 +183,6 @@ def test_task_ref_grounding_privacy_and_selective_job_search_forgetting(make_ser
     emb = SentenceTransformerEmbedder("all-MiniLM-L6-v2")
     svc = make_services(embedder=emb)
     try:
-        # Standalone career background (no task_ref)
         _say(
             svc,
             "I have 7 years of backend engineering experience and reside in Hyderabad.",
@@ -204,8 +195,6 @@ def test_task_ref_grounding_privacy_and_selective_job_search_forgetting(make_ser
                  applies_when="finding local services or amenities",
                  evidence="reside in Hyderabad"),
         )
-        # Job-search disclosure links portfolio tagline via grounded task_ref;
-        # adversarial private/ungrounded task_ref is dropped or rejected.
         _say(
             svc,
             "I'm looking for a new job in staff engineering roles; review my portfolio intro: I build calm systems.",
@@ -228,7 +217,6 @@ def test_task_ref_grounding_privacy_and_selective_job_search_forgetting(make_ser
                  task_ref="hallucinated_task_slug",
                  evidence="favorite notebook size is A5"),
         )
-        # Private task_ref must be blocked by privacy policy
         _say(
             svc,
             "I track receipts by folder.",
@@ -261,7 +249,6 @@ def test_task_ref_grounding_privacy_and_selective_job_search_forgetting(make_ser
         assert "professional.portfolio.tagline" not in kept
         assert {"professional.experience.backend_engineering", "residence.city", "stationery.notebook"} <= kept
 
-        # Similar task_ref names must not cross-delete unrelated goals
         _say(svc, "Planning job_training next quarter.",
              prop(key="goal.training", kind="goal", value="The user plans job_training next quarter.",
                   task_ref="job_training", evidence="job_training next quarter"))
@@ -297,19 +284,16 @@ def test_compatible_prefix_prefs_not_suppressed_and_pass1_metering_fixed(make_se
                 metadata={"applies_when": aw, "embedding_model": emb.name},
             ), now=now)
 
-        # Orthogonal same-prefix baking preferences remain co-selectable
         bake = {r.memory.canonical_key for r in svc.engine.retrieve(
             "u", "Give me a sourdough recipe with flour weight in flour and oven baking temperature.", now=now
         )}
         assert {"baking.prefer.grams", "baking.prefer.celsius"} <= bake
 
-        # Competing metering preferences select street candids on Pass 1 query
         market = {r.memory.canonical_key for r in svc.engine.retrieve(
             "u", "Which metering setting fits capturing quick unposed portraits in a market?", now=now
         )}
         assert market == {"photography.metering.street"}
 
-        # Project ownership guard prevents unowned pure-topic classic novel false positive
         assert svc.engine.retrieve("u", "Recommend a classic novel to read.", now=now) == []
     finally:
         svc.close()
@@ -327,7 +311,6 @@ def test_one_reply_update_and_composite_partial_update_guards(svc):
              applies_when="managing internal services",
              evidence="maintain two internal services: ledger-sync and ledger-audit"),
     )
-    # 1. One-reply override must NOT update persistent communication.style even if value embeds "for this reply only"
     _say(
         svc,
         "In this next reply only, give me a detailed markdown comparison table.",
@@ -338,7 +321,6 @@ def test_one_reply_update_and_composite_partial_update_guards(svc):
              evidence="give me a detailed markdown comparison table"),
         thread=t0.thread_id,
     )
-    # 2. Composite partial update dropping ledger-audit preserves deprecated status rather than erasing it
     _say(
         svc,
         "We deprecated ledger-audit yesterday and decommissioned its queue workers.",
@@ -347,7 +329,6 @@ def test_one_reply_update_and_composite_partial_update_guards(svc):
              evidence="deprecated ledger-audit yesterday"),
         thread=t0.thread_id,
     )
-    # 3. Partial update attempting to erase untouched sibling (ledger-sync) is rejected
     _say(
         svc,
         "We rotated keys for ledger-audit today.",
@@ -364,7 +345,6 @@ def test_one_reply_update_and_composite_partial_update_guards(svc):
 
 
 def test_checkpoint_uuid_scan_budget_interval_and_concurrent_plan_lock(make_services, tmp_path):
-    # Persistent SqliteSaver checkpoint IDs (UUIDv6) must not trigger false credentials hits
     svc = make_services(persistent_checkpoints=True)
     try:
         res = _say(svc, "I restore maps.", prop(key="hobby", value="Restores maps", evidence="restore maps"))
@@ -375,14 +355,12 @@ def test_checkpoint_uuid_scan_budget_interval_and_concurrent_plan_lock(make_serv
     finally:
         svc.close()
 
-    # Budget interval holds strictly >= min_interval_s even across rapid calls
     b = RequestBudget(10, 10000, 10000, min_interval_s=0.05)
     for _ in range(4):
         r = b.reserve([{"role": "user", "content": "hi"}], 10)
         b.settle(r, 5, 5)
     assert b.snapshot()["observed_min_gap_s"] >= 0.05
 
-    # Concurrent deletion before plan/commit under user_lock blocks stale extraction
     svc2 = make_services()
     try:
         tid = svc2.assistant.new_thread("u")

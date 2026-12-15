@@ -29,6 +29,19 @@ def test_uuid_provenance_and_nested_metadata_cannot_be_confused(svc):
     assert current.metadata == row.metadata
 
 
+def test_generated_numeric_thread_id_does_not_block_memory_writes(svc):
+    from tests.conftest import extraction
+
+    thread = "t_123456789012"
+    svc.llm.add("extraction", extraction(prop(key="hobby", value="Builds kites", evidence="build kites")))
+    svc.assistant.run_turn("reader", thread, "I build kites.")
+    row, = svc.engine.list_memories("reader")
+    assert row.value == "Builds kites"
+    assert row.metadata["provenance"] == [f"{thread}:m0"]
+    with pytest.raises(WriteRejectedError):
+        svc.repo.update_memory("reader", row.memory_id, row.revision, metadata={"provenance": ["123456789012"]})
+
+
 def test_reopening_v1_removes_detected_metadata_leak_without_touching_safe_record(tmp_path):
     path = tmp_path / "legacy.db"
     repo = SQLiteMemoryRepository(path)

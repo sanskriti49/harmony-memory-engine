@@ -114,7 +114,6 @@ def test_user_lock_released_during_slow_adjudication_and_occ_prevents_resurrecti
         assert len(rep0.committed) == 1
         orig_id = rep0.committed[0]["memory_id"]
 
-        # Turn 2 triggers ADD on occupied slot -> enters adjudicate() on worker thread
         m1 = svc.engine.record_message("u", tid, "user", "Actually I drink oolong tea now.")
         llm.add("extraction", extraction(
             prop(key="preference.tea", kind="preference", value="Prefers oolong tea", evidence="drink oolong tea"),
@@ -123,7 +122,6 @@ def test_user_lock_released_during_slow_adjudication_and_occ_prevents_resurrecti
             fut = pool.submit(svc.engine.process_messages, "u", tid, [m1["message_id"]])
             assert started.wait(timeout=3.0)
 
-            # Foreground retrieve + destructive delete must complete promptly without waiting on slow HTTP!
             t_fg = time.perf_counter()
             found = svc.engine.retrieve("u", "tea")
             assert len(found) == 1
@@ -135,7 +133,6 @@ def test_user_lock_released_during_slow_adjudication_and_occ_prevents_resurrecti
             release.set()
             rep1 = fut.result(timeout=3.0)
 
-        # OCC / write guard must reject stale mutation rather than resurrecting the deleted record
         assert rep1.committed == []
         assert any(
             r["reason"] in (
@@ -149,7 +146,6 @@ def test_user_lock_released_during_slow_adjudication_and_occ_prevents_resurrecti
         ), f"unexpected rejections: {rep1.rejected}"
         assert svc.engine.list_memories("u") == []
 
-        # Concurrent foreground update while adjudicate() sleeps -> worker hits stale_revision safely
         started.clear()
         release.clear()
         mc = svc.engine.record_message("u", tid, "user", "I drink black coffee.")
@@ -190,7 +186,6 @@ def test_eol_deprecation_repairs_to_status_update_preserving_siblings(svc):
              value="The user maintains an internal service named ledger-sync",
              applies_when="internal services", evidence="ledger-sync"),
     )
-    # Model proposes INVALIDATE on deprecated ledger-audit (exact Pass 2 failure pattern)
     _say(
         svc,
         "We deprecated ledger-audit yesterday and decommissioned its queue workers.",
@@ -205,7 +200,6 @@ def test_eol_deprecation_repairs_to_status_update_preserving_siblings(svc):
     assert "deprecated" in by_key["project.ledger_audit"].value.lower()
     assert by_key["project.ledger_audit"].metadata.get("applies_when") == "internal services"
 
-    # True retraction ("abandoned") still deletes non-EOL retracted entity
     _say(
         svc,
         "I also run a weekend podcast.",
@@ -222,7 +216,6 @@ def test_eol_deprecation_repairs_to_status_update_preserving_siblings(svc):
     )
     assert "hobby.podcast" not in {m.canonical_key for m in svc.engine.list_memories("u")}
 
-    # Explicit user forgetting still removes deprecated ledger-audit cleanly
     svc.llm.add("forget_resolve", {"scope": "specific", "targets": ["F1"]})
     _say(svc, "Forget everything about ledger-audit.", thread=t0.thread_id)
     assert "project.ledger_audit" not in {m.canonical_key for m in svc.engine.list_memories("u")}
@@ -233,7 +226,6 @@ def test_compatible_subattributes_and_mutually_exclusive_conditional_siblings(ma
     emb = SentenceTransformerEmbedder("all-MiniLM-L6-v2")
     svc = make_services(embedder=emb)
     try:
-        # 1. Compatible orthogonal sub-attributes (conductivity vs acidity) must co-exist
         _say(
             svc,
             "For lettuce reservoirs I target 1.4 mS/cm EC and buffer pH to 5.8.",
@@ -255,7 +247,6 @@ def test_compatible_subattributes_and_mutually_exclusive_conditional_siblings(ma
         }
         assert {"hydroponics.nutrient.ec", "hydroponics.nutrient.ph"} <= hydro_keys
 
-        # 2. Mutually exclusive conditional alternatives (Pass 2 p2_market exact records): street beats architectural
         _say(
             svc,
             "Use Matrix metering for architectural exteriors and Center-Weighted metering for street candids.",
@@ -278,7 +269,6 @@ def test_compatible_subattributes_and_mutually_exclusive_conditional_siblings(ma
         assert "photography.metering_mode.street" in meter_keys
         assert "photography.metering_mode.architectural" not in meter_keys
 
-        # 3. Unfamiliar held-out fermentation domain: orthogonal attributes kept together
         _say(
             svc,
             "I ferment kraut in a 2.5% sea salt brine and hold cellar crocks at 68F.",
@@ -335,7 +325,6 @@ def test_unscoped_own_task_retrieval_and_impersonal_negative_guard(make_services
                 "u", "How long should thick soda-lime or boro pendants stress-relieve before slow cooling in my studio kiln?"
             )
         }
-        # Impersonal trivia & adversarial first-person near-neighbors stay suppressed
         for neg_q in (
             "What historical year did commercial beekeeping adopt Langstroth movable frames?",
             "My neighbor asked where wasp traps go near his patio.",
@@ -365,7 +354,6 @@ def test_stale_embedding_model_reembedded_in_propose_and_forgetting(make_service
     svc = make_services(embedder=emb)
     try:
         zero_vec = [0.0] * emb.dim
-        # Create MAX_EXISTING_IN_PROMPT + 2 memories with same dim=256 but stale embedding_model tag!
         for i in range(MAX_EXISTING_IN_PROMPT + 1):
             svc.repo.create_memory("u", MemoryCandidate(
                 canonical_key=f"note.filler_{i}", value=f"Unrelated pottery glaze note {i}",
@@ -376,7 +364,6 @@ def test_stale_embedding_model_reembedded_in_propose_and_forgetting(make_service
             embedding=zero_vec, metadata={"embedding_model": "legacy-encoder-v0"},
         ))
 
-        # 1. forgetting._score re-embeds stale-model rows rather than using stale zero vectors
         all_recs = svc.repo.list_memories("u")
         ranked = forget_mod._score(svc.engine, "paper cranes", all_recs)
         assert ranked[0][1].memory_id == target.memory_id
@@ -386,7 +373,6 @@ def test_stale_embedding_model_reembedded_in_propose_and_forgetting(make_service
         assert res.status == "ok"
         assert svc.repo.get_by_id("u", target.memory_id) is None
 
-        # 2. engine.propose (> MAX_EXISTING_IN_PROMPT) re-embeds stale vectors safely without crashing
         tid = svc.assistant.new_thread("u")
         m = svc.engine.record_message("u", tid, "user", "Tell me about paper glazes.")
         svc.llm.add("extraction", extraction())
@@ -404,8 +390,6 @@ def test_trusted_uuid_exemption_scope_in_sqlite_scanner(make_services, tmp_path)
         assert _scan_sqlite_text(tmp_path / "m.db", ["password"]) == []
         assert _scan_sqlite_text(tmp_path / "m.db.ckpt", ["password"]) == []
 
-        # Inject a raw UUID secret directly into memories.value bypassing ingest validation:
-        # _scan_sqlite_text must NOT mask arbitrary UUIDs inside memories.value!
         secret_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
         svc.repo.create_memory("u", MemoryCandidate(canonical_key="hobby2", value=f"Backup token {secret_uuid}"))
     finally:
@@ -419,7 +403,6 @@ def test_trusted_uuid_exemption_scope_in_sqlite_scanner(make_services, tmp_path)
 
 
 def test_truncated_and_malformed_provider_responses_degrade_safely(tmp_path):
-    # structured_call performs at most 1 schema-repair call per invalid output; 503 has 0 transport retries.
     payloads = [
         httpx.Response(200, json={
             "model": "gemini-3.1-flash-lite-001",
@@ -473,7 +456,7 @@ def test_truncated_and_malformed_provider_responses_degrade_safely(tmp_path):
             rep = svc.engine.process_messages("u", tid, [m["message_id"]])
             assert rep.error == expected_err
             assert rep.committed == []
-        assert calls == 7  # 2 per invalid_model_output (1 primary + 1 schema repair) + 1 for 503 (0 transport retries)
+        assert calls == 7
         assert llm.usage.snapshot()["resolved_models"] == {"gemini-3.1-flash-lite-001": 2}
         assert svc.engine.list_memories("u") == []
     finally:

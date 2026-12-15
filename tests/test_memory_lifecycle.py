@@ -29,8 +29,6 @@ def say(svc, text, *, user="u1", thread=None, t=0, **props_):
     return svc.assistant.run_turn(user, thread, text, observed_at=at(t))
 
 
-# ---------------------------------------------------------------- formation
-
 def test_implicit_memory_and_one_time_instruction(svc):
     svc.llm.add("extraction", extraction(
         prop(key="units.distance", value="Prefers miles", evidence="keep everything in miles", kind="preference"),
@@ -63,7 +61,6 @@ def test_sensitive_rejected_by_lexicon_and_by_model_label(svc):
     tr = svc.repo.get_trace("u1", r.trace_id)
     reasons = {x["reason"] for x in tr["write"]["rejected"]}
     assert "privacy:lexicon:health" in reasons and "privacy:model:children" in reasons
-    # Nothing sensitive reaches traces or job records either.
     import json
     assert "diabetes" not in json.dumps(tr).lower()
 
@@ -75,8 +72,6 @@ def test_semantic_duplicate_is_noop(svc):
     say(svc, "As I said, I am vegetarian", t=1)
     assert values(svc) == ["Is vegetarian"]
 
-
-# ---------------------------------------------------------------- reconciliation
 
 def test_update_by_alias_and_invalidate(svc):
     svc.llm.add("extraction", extraction(
@@ -95,7 +90,6 @@ def test_update_by_alias_and_invalidate(svc):
 
 
 def test_update_without_key_inherits_target_slot(svc):
-    # observed with gpt-oss-20b: update proposals with a valid target but an empty key
     svc.llm.add("extraction", extraction(
         prop(key="preference.units.distance", value="Prefers miles", evidence="I use miles")))
     say(svc, "I use miles for running")
@@ -123,7 +117,7 @@ def test_unknown_or_foreign_targets_are_rejected(svc):
         prop(action="invalidate", target=foreign_id, evidence="forget cats"),
         prop(action="update", target="E9", key="pet", value="Has a dog", evidence="I have a dog"),
     ))
-    say(svc, "forget cats, I have a dog")  # routed as forget: no extraction at all
+    say(svc, "forget cats, I have a dog")
     svc.llm.add("extraction", extraction(
         prop(action="invalidate", target=foreign_id, evidence="I have a dog now"),
         prop(action="update", target="E9", key="pet", value="Has a dog", evidence="I have a dog now"),
@@ -155,8 +149,6 @@ def test_adjudicated_merge_value_is_privacy_checked(svc):
     assert values(svc) == ["Runs marathons"]
 
 
-# ---------------------------------------------------------------- provider failure
-
 def test_provider_failure_mutates_nothing_and_is_observable(svc):
     svc.llm.add("extraction", extraction(prop(key="city", value="Lives in Pune", evidence="live in Pune")))
     say(svc, "I live in Pune")
@@ -183,8 +175,6 @@ def test_adjudication_failure_is_not_destructive(svc):
     assert values(svc) == ["Prefers Java for DSA"]
 
 
-# ---------------------------------------------------------------- forgetting
-
 def _seed(svc, *pairs, user="u1", t=0):
     svc.llm.add("extraction", extraction(*[prop(key=k, value=v, evidence=e) for k, v, e in pairs]))
     text = ". ".join(e for _, _, e in pairs)
@@ -205,7 +195,7 @@ def test_forget_that_ambiguous_asks_then_resumes(svc):
     r = _seed(svc, ("job.company", "Works at Acme", "I work at Acme"), ("job.role", "Is a designer", "as a designer"))
     out = say(svc, "Forget that.", thread=r.thread_id, t=1)
     assert out.status == "clarification_needed" and len(out.clarification["options"]) == 2
-    assert values(svc) == ["Is a designer", "Works at Acme"]  # nothing deleted before the answer
+    assert values(svc) == ["Is a designer", "Works at Acme"]
     label = out.clarification["options"][1]["label"]
     out2 = say(svc, "the second one", thread=r.thread_id, t=2)
     assert out2.status == "ok" and label not in values(svc) and len(values(svc)) == 1
@@ -216,11 +206,10 @@ def test_clarification_cancel_and_topic_change(svc):
     assert say(svc, "forget that", thread=r.thread_id, t=1).status == "clarification_needed"
     assert "haven't deleted" in say(svc, "never mind", thread=r.thread_id, t=2).reply
     assert len(values(svc)) == 2
-    # After "never mind", "that" would refer to the newest statement, so start a fresh referent.
     r2 = _seed(svc, ("c", "Lives in Pune", "I live in Pune"), ("d", "Likes chess", "I like chess"), t=3)
     assert say(svc, "forget that", thread=r2.thread_id, t=4).status == "clarification_needed"
     out = say(svc, "What is the capital of France?", thread=r2.thread_id, t=5)
-    assert out.status == "ok" and len(values(svc)) == 4   # unrelated reply: nothing deleted
+    assert out.status == "ok" and len(values(svc)) == 4
     assert svc.assistant.pending_clarification("u1", r2.thread_id) is None
 
 
@@ -277,8 +266,6 @@ def test_thread_no_store_still_honours_forget(svc):
     assert values(svc) == [] or svc.repo.jobs_with_status("pending") == []
 
 
-# ---------------------------------------------------------------- concurrency, staleness, resurrection
-
 def _cand(svc, msg_id, observed, key="city", value="Lives in Pune"):
     return MemoryCandidate(canonical_key=key, value=value, source_message_ids=[msg_id], source_observed_at=observed,
                            embedding=svc.engine.embedder.embed([value])[0].tolist())
@@ -314,7 +301,7 @@ def test_in_flight_extraction_cannot_resurrect_after_forget(svc):
     m = svc.engine.record_message("u1", r.thread_id, "user", "I live in Pune, in Baner", observed_at=at(1))
     svc.llm.add("extraction", lambda msgs: extraction(prop(
         action="update", target="E1", key="city", value="Lives in Baner, Pune", evidence="in Baner")))
-    batch = svc.engine.propose("u1", r.thread_id, [m["message_id"]])   # in flight...
+    batch = svc.engine.propose("u1", r.thread_id, [m["message_id"]])
     plan = svc.engine.plan(batch)
     svc.engine.delete_memories("u1", [svc.engine.list_memories("u1")[0].memory_id], requested_at=at(2))
     rep = svc.engine.commit(batch, plan)
@@ -327,11 +314,10 @@ def test_forget_all_watermark_blocks_pending_and_old_replays(make_services):
         t = s.assistant.new_thread("u1")
         s.engine.record_message("u1", t, "user", "I live in Pune", observed_at=at(0))
         s.engine.delete_all("u1", requested_at=at(5))
-        s.engine.schedule_extraction("u1", t, f"{t}:m0")   # late job for an old message
+        s.engine.schedule_extraction("u1", t, f"{t}:m0")
         s.engine.flush()
         assert s.engine.list_memories("u1") == []
-        assert not s.llm.calls  # suppressed sources are rejected before even enqueuing
-        # A deliberate new disclosure after the deletion is allowed.
+        assert not s.llm.calls
         s.llm.add("extraction", extraction(prop(key="city", value="Lives in Goa", evidence="I live in Goa")))
         s.assistant.run_turn("u1", t, "I live in Goa now", observed_at=at(10))
         s.engine.flush()
@@ -343,7 +329,7 @@ def test_forget_all_watermark_blocks_pending_and_old_replays(make_services):
 def test_background_job_cancelled_by_forget_that(make_services):
     s = make_services(mode="background")
     try:
-        s.engine._stop.set()  # pause the worker so the job stays pending
+        s.engine._stop.set()
         s.engine._worker.join(timeout=2)
         r = s.assistant.run_turn("u1", None, "I live in Pune", observed_at=at(0))
         s.assistant.run_turn("u1", r.thread_id, "don't remember that", observed_at=at(1))
@@ -367,11 +353,11 @@ def test_replay_of_processed_conversation_does_not_resurrect(svc):
     assert values(svc) == ["Lives in Pune"]
     svc.engine.delete_memories("u1", [svc.engine.list_memories("u1")[0].memory_id], requested_at=at(60))
     svc.llm.add("extraction", extraction(prop(key="city", value="Lives in Pune", evidence="I live in Pune")))
-    rep.process_conversation(conv)                            # checkpoint says processed
-    svc.repo.upsert_checkpoint("u1", "c1", -1)                # even if the checkpoint were lost...
+    rep.process_conversation(conv)
+    svc.repo.upsert_checkpoint("u1", "c1", -1)
     with svc.repo.transaction() as conn:
         conn.execute("DELETE FROM ingestion_checkpoints")
-    rep.process_conversation(conv)                            # ...messages are already known: no-op
+    rep.process_conversation(conv)
     assert values(svc) == []
 
 
@@ -379,12 +365,10 @@ def test_old_disclosure_with_new_ids_blocked_by_key_tombstone(svc):
     r = _seed(svc, ("residence.city", "Lives in Pune", "I live in Pune"))
     svc.engine.delete_memories("u1", [svc.engine.list_memories("u1")[0].memory_id], requested_at=at(5))
     t = svc.assistant.new_thread("u1")
-    old = svc.engine.record_message("u1", t, "user", "I live in Pune", observed_at=at(1))  # late-arriving old message
+    old = svc.engine.record_message("u1", t, "user", "I live in Pune", observed_at=at(1))
     with pytest.raises(WriteRejectedError):
         svc.repo.commit_write("u1", OperationType.ADD, _cand(svc, old["message_id"], at(1), key="residence.city"))
 
-
-# ---------------------------------------------------------------- isolation & injection & persistence
 
 def test_cross_user_isolation_everywhere(svc):
     r = _seed(svc, ("city", "Lives in Pune", "I live in Pune"))
@@ -417,7 +401,7 @@ def test_persistence_and_pending_clarification_survive_restart(make_services):
     r = s1.assistant.run_turn("u1", None, "I work at Acme as a designer", observed_at=at(0))
     assert s1.assistant.run_turn("u1", r.thread_id, "forget that", observed_at=at(1)).status == "clarification_needed"
     s1.engine.shutdown()
-    s2 = make_services(persistent_checkpoints=True)               # "process restart"
+    s2 = make_services(persistent_checkpoints=True)
     assert sorted(m.value for m in s2.engine.list_memories("u1")) == ["Is a designer", "Works at Acme"]
     assert s2.assistant.pending_clarification("u1", r.thread_id) is not None
     out = s2.assistant.run_turn("u1", r.thread_id, "both", observed_at=at(2))
@@ -442,11 +426,10 @@ def test_failed_job_retry_succeeds_but_respects_deletion(svc):
     svc.llm.add("extraction", extraction(prop(key="city", value="Lives in Pune", evidence="I live in Pune")))
     assert svc.engine.retry_failed_jobs() == 1
     assert values(svc) == ["Lives in Pune"]
-    # A failed job whose source was forgotten meanwhile cannot come back on retry.
     svc.llm.add("extraction", LLMUnavailableError("down"))
     r2 = say(svc, "I love jazz", thread=r.thread_id, t=1)
     out = say(svc, "don't remember that", thread=r.thread_id, t=2)
-    if out.status == "clarification_needed":     # the last reply also used the Pune memory
+    if out.status == "clarification_needed":
         assert "haven't deleted" in say(svc, "none", thread=r.thread_id, t=3).reply
     svc.llm.add("extraction", extraction(prop(key="music", value="Loves jazz", evidence="I love jazz")))
     svc.engine.retry_failed_jobs()

@@ -81,8 +81,6 @@ class ReplayHarness:
                 "",
             )
             t0 = time.perf_counter()
-            # Retrieval happens BEFORE this conversation is processed and as of its
-            # start time, so no information from this or later conversations leaks in.
             retrieved = self.engine.retrieve(conv.user_id, first_user_msg, k=k, now=conv.started_at)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             latencies.append(elapsed_ms)

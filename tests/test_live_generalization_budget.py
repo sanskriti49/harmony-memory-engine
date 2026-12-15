@@ -29,7 +29,6 @@ def test_frozen_live_plan_ceilings_match_requirements():
 def test_cost_guarded_budget_stops_before_exceeding_remaining_caps():
     b = CostGuardedBudget(max_requests=44, max_input_tokens=55000, max_output_tokens=12000,
                           max_cost_usd=0.0465, min_interval_s=0.0)
-    # Simulate nearly exhausted output cap (remaining 300 < 900 max_tokens).
     r1 = b.reserve(PROMPT, max_tokens=11700)
     b.settle(r1, 500, 11700)
     with pytest.raises(LLMUnavailableError, match="output_token_budget|cost_budget"):
@@ -37,7 +36,6 @@ def test_cost_guarded_budget_stops_before_exceeding_remaining_caps():
     assert b.attempts == 1
     assert b.stop_reason in ("output_token_budget", "cost_budget")
 
-    # Separate cost cap check: even if tokens fit individually, cost > $0.0465 stops safely.
     b2 = CostGuardedBudget(max_requests=44, max_input_tokens=55000, max_output_tokens=12000,
                            max_cost_usd=0.0100, min_interval_s=0.0)
     with pytest.raises(LLMUnavailableError, match="cost_budget"):
@@ -213,22 +211,18 @@ def test_adversarial_exact_id_reservation_accounting_and_timeout_isolation(monke
         input_rate_per_1m=0.10,
         output_rate_per_1m=0.40,
     )
-    # 1. Identical (estimated_in, reserved_out) reservations at different model prices + out-of-order settlement
-    b.set_active_pricing(0.10, 0.40)  # model A (cheaper)
+    b.set_active_pricing(0.10, 0.40)
     r_cheap = b.reserve(PROMPT, max_tokens=1200, model="gemini-2.5-flash-lite")
-    b.set_active_pricing(1.50, 7.50)  # model B (more expensive)
+    b.set_active_pricing(1.50, 7.50)
     r_expensive = b.reserve(PROMPT, max_tokens=1200, model="gemini-3.6-flash")
     assert r_cheap.reservation_id != r_expensive.reservation_id
     assert (r_cheap.estimated_input_tokens, r_cheap.reserved_output_tokens) == (
         r_expensive.estimated_input_tokens, r_expensive.reserved_output_tokens
     )
 
-    # Mark cheaper reservation failed (timeout/404): its conservative exposure MUST stay reserved!
     b.mark_failed(r_cheap, "http_404")
-    # Settle expensive reservation SECOND: must settle at $1.50/$7.50, NOT consume $0.10/$0.40 entry!
     b.settle(r_expensive, prompt=400, completion=200, thinking_tokens=50)
 
-    # Duplicate settlement attempt raises loudly and never double-counts
     with pytest.raises(ValueError, match="already finalized"):
         b.settle(r_expensive, prompt=400, completion=200)
 
@@ -244,7 +238,6 @@ def test_adversarial_exact_id_reservation_accounting_and_timeout_isolation(monke
     assert snap["total_accounted_exposure_usd"] == pytest.approx(expected_settled + expected_unsettled, abs=1e-6)
     assert snap["confirmed_billing_usd"] is None
 
-    # 2. Out-of-order settlement between two live models + unknown_usage holding exposure
     r_a = b.reserve(PROMPT, max_tokens=500, model="gemini-3.1-flash-lite", input_rate_per_1m=0.25, output_rate_per_1m=1.50)
     r_b = b.reserve(PROMPT, max_tokens=500, model="gemini-3.6-flash", input_rate_per_1m=1.50, output_rate_per_1m=7.50)
     r_unk = b.reserve(PROMPT, max_tokens=500, model="gemini-3.1-flash-lite", input_rate_per_1m=0.25, output_rate_per_1m=1.50)
@@ -255,7 +248,6 @@ def test_adversarial_exact_id_reservation_accounting_and_timeout_isolation(monke
     assert snap2["unknown_usage_calls"] == 1
     assert {r["state"] for r in snap2["reservations"]} == {"failed", "settled", "unknown_usage"}
 
-    # 3. Verify evaluation runner uses ~60s timeout cleanly while production Settings default stays 30s
     from app.config import Settings
     assert Settings(llm_provider="mock").llm_timeout_s == 30.0
     captured_cfgs = []

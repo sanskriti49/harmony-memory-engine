@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.main import app
+from app.main import create_app
 from app.llm.mock import ScriptedLLM
 from app.service import build_services
 
@@ -36,9 +36,9 @@ def demo(tmp: Path, *, live: bool) -> None:
     cfg = Settings(database_url=f"sqlite:///{tmp / 'demo.db'}", checkpoint_db_path=str(tmp / "demo.ckpt"), **local)
     if live and cfg.llm_provider == "mock":
         raise SystemExit("Configure a real provider before using --live.")
-    app.state.services = svc = build_services(cfg, llm=None if live else scripted_model())
+    svc = build_services(cfg, llm=None if live else scripted_model())
     print(f"provider={cfg.llm_provider} model={cfg.llm_model} extraction_mode={cfg.extraction_mode}\n")
-    with TestClient(app) as c:
+    with TestClient(create_app(svc)) as c:
         play(c, svc)
 
 
@@ -69,7 +69,7 @@ def play(c: TestClient, svc) -> None:
 
     def chat(user, thread, msg):
         r = c.post("/chat", json={"user_id": user, "thread_id": thread, "message": msg}).json()
-        c.post("/admin/flush")  # wait for background extraction so the demo is deterministic
+        c.post("/admin/flush")
         print(f"[{user} @ {r['thread_id']}] USER: {msg}\n  ASSISTANT ({r['status']}): {r['reply']}")
         if r.get("trace_id"):
             tr = c.get(f"/users/{user}/traces/{r['trace_id']}").json()
@@ -96,7 +96,7 @@ def play(c: TestClient, svc) -> None:
 
     print("2) Use it in a separate conversation")
     t2 = new("alice")
-    chat("alice", t2, "How long should my long run be this weekend?")
+    chat("alice", t2, "What distance should I run this weekend?")
 
     print("3) Correct it")
     chat("alice", t2, "Actually my new watch only shows miles, so I've switched to miles now.")
@@ -108,7 +108,7 @@ def play(c: TestClient, svc) -> None:
 
     print("5) Forget it conversationally")
     r = chat("alice", t3, "forget that")
-    if r["status"] == "clarification_needed":   # "that" = my last message or the memory used in the reply?
+    if r["status"] == "clarification_needed":
         chat("alice", t3, "1")
     memories("alice")
 

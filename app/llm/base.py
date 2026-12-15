@@ -217,10 +217,10 @@ def structured_call(
             return schema.model_validate(_extract_json(text))
         except LLMUnavailableError:
             if _attempt:
-                break  # a failed repair still leaves the first structured output invalid
+                break
             raise
         except LLMInvalidOutputError:
-            pass  # provider recorded the failed completion
+            pass
         except (json.JSONDecodeError, ValidationError, ValueError):
             llm.usage.record_failure(purpose, "invalid_structured_output")
         convo = messages + [{"role": "user", "content": "Return only a JSON object with the required fields."}]

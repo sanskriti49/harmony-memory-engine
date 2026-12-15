@@ -50,7 +50,7 @@ class Proposal(BaseModel):
     @field_validator("value", "applies_when", "evidence")
     @classmethod
     def _norm_space(cls, v: str) -> str:
-        # Models emit narrow/no-break spaces (e.g. "8\u202fam"); store plain text.
+        # Normalize narrow and non-breaking spaces before matching evidence.
         return re.sub(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]", " ", v or "").strip()
 
     @field_validator("sensitive", mode="before")
@@ -109,8 +109,6 @@ def extract(
     )
     return structured_call(llm, msgs, ExtractionResult, purpose="extraction", max_tokens=1200, model=model)
 
-
-# --- Second-stage adjudication, only when an ADD collides with an existing slot ---
 
 class Adjudication(BaseModel):
     decision: Literal["update", "coexist", "noop"]

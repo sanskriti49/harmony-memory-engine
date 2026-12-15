@@ -24,8 +24,6 @@ from app.llm.openai_compat import OpenAICompatibleProvider
 from app.memory.extraction import ExtractionResult
 from evaluation import live_generalization_eval as runner
 
-# Verified Google AI Studio paid list pricing (USD per 1M tokens, text input / output incl. thinking).
-# Excludes deprecated gemini-3.7-flash (auto-routed to newer models).
 CANDIDATES = [
     {"model": "gemini-3.5-flash-lite", "in_rate": 0.30, "out_rate": 2.50, "free_tier": True,
      "note": "Original historical baseline model (prioritized for comparability)"},

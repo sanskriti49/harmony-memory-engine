@@ -18,8 +18,6 @@ from app.memory.scope import (
 from app.memory.text import content_stems, normalize
 from app.storage.sqlite_repo import SQLiteMemoryRepository
 
-# Reply-local formatting requests and "use X instead of Y" are common explicit
-# overrides. The response prompt also gives the current request precedence.
 _REPLY_OVERRIDE = re.compile(
     r"\b(?:for|in) (?:this(?:\s+next)?|the next) (?:reply|answer|response)\b"
     r"[^.!?;\n]{0,60}\b(?:use|write|answer|respond|format|give|summarize)\b"
@@ -94,8 +92,6 @@ def retrieve(
     qv = np.asarray(embedder.embed(queries), dtype=np.float32)
     dim = qv.shape[1]
 
-    # Recompute absent or incompatible vectors in a single batch. Existing auxiliary
-    # vectors remain useful, including older rows encoded without the slot phrase.
     c_vecs = [_vec(r.embedding, dim) for r in records]
     scopes = [scope_text(r.metadata.get("applies_when")) for r in records]
     a_vecs = [_vec(r.aux_embedding, dim) if scope else None for r, scope in zip(records, scopes)]
@@ -164,8 +160,6 @@ def retrieve(
         ):
             reasons.append("measurement_dimension")
         elif scope:
-            # Declared scopes are requirements. Content corroboration only assists when
-            # applies_when independently clears a safety floor above unrelated topic noise.
             is_project = r.category in _PROJECT_KINDS or r.canonical_key.startswith(("project.", "goal."))
             if scope_score >= SCOPE_THRESHOLD and sem_a >= SCOPE_FLOOR:
                 reasons.append("applicability_match")
@@ -178,14 +172,9 @@ def retrieve(
                 reasons.append("applicability_corroborated")
         elif content_score >= RELEVANCE_THRESHOLD:
             is_project = r.category in _PROJECT_KINDS or r.canonical_key.startswith(("project.", "goal."))
-            # Unscoped personal queries ("where I live", "our workshop") legitimately surface
-            # relevant non-project memories at a moderate content floor, while non-personal
-            # trivia keeps strict CONTENT_FLOOR protection against intrusive personalization.
             unscoped_floor = 0.415 if (own_task and not is_project) else CONTENT_FLOOR
             if sem_c >= unscoped_floor or lex >= 0.25:
                 if not is_project or own_task or (q_stems[0] & k_stems & v_stems):
-                    # Broad subject similarity alone rarely justifies mentioning the
-                    # user's project. Look for ownership or a slot/entity reference.
                     reasons.append("content_match")
         final = max(scope_score, dual_score) if scope else content_score
         scored.append(Selected(
@@ -198,9 +187,6 @@ def retrieve(
     standing = sorted((s for s in scored if "standing_communication_preference" in s.reasons),
                       key=lambda s: (s.score, s.memory.updated_at), reverse=True)[:MAX_STANDING]
     raw_topical = [s for s in scored if s.reasons and not is_standing(s.memory)]
-    # Only disambiguate conditional preferences within the same dotted family when
-    # their values target the same underlying attribute/choice (e.g. metering variants)
-    # rather than orthogonal compatible preferences (e.g. flour units vs oven temperature).
     _PREF_FILLER = frozenset({"user", "account", "owner", "prefe", "uses", "wants", "likes", "alway", "defau"})
     topical_dedup: list[Selected] = []
     by_pref_family: dict[str, list[Selected]] = {}
@@ -214,22 +200,17 @@ def retrieve(
         if len(fam_items) == 1:
             topical_dedup.extend(fam_items)
             continue
-        # Exclude shared p0.p1 family prefix from stems so orthogonal sub-attributes
-        # (e.g. conductivity vs acidity) are not inflated into false competition.
+        # Compare value + leaf stems only so shared prefix tokens do not cause false collisions.
         fam_stems = [
             (s, (content_stems(s.memory.value) | content_stems(" ".join(s.memory.canonical_key.split(".")[2:]))) - _PREF_FILLER)
             for s in fam_items
         ]
-        # Rank candidates by combined scope+dual strength, keeping any preference that
-        # does not collide on a shared attribute with a higher-scoring alternative.
         fam_stems.sort(key=lambda item: (item[0].score, item[0].scores["semantic_content"]), reverse=True)
         selected_fam: list[tuple[Selected, set[str]]] = []
         for cand, c_stems in fam_stems:
             competes = False
             cand_scope = cand.scores["semantic_applies"] + LEXICAL_WEIGHT * cand.scores["scope_lexical"]
             for best, b_stems in selected_fam:
-                # Siblings with high non-generic stem overlap and different scopes compete;
-                # orthogonal attributes (grams vs Celsius, aisle vs nonstop) co-exist.
                 denom = max(1, min(len(c_stems), len(b_stems)))
                 shared_ratio = len(c_stems & b_stems) / denom
                 cand_dims = measurement_dimensions(cand.memory.canonical_key, cand.memory.value)
@@ -251,7 +232,7 @@ def retrieve(
     for s in standing:
         norm = normalize(s.memory.value)
         if norm in chosen_norms:
-            continue  # near-duplicate of something already selected
+            continue
         cost = max(1, len(_render_note(s.memory)) // 4 + 4)
         if cost > budget:
             continue

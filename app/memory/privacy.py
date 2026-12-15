@@ -15,8 +15,6 @@ from dataclasses import dataclass
 PROHIBITED = ("health", "financial", "religion", "children", "credentials")
 
 
-# Require assertion/possession around ordinary technical terms. Keep high-risk
-# formats and clearly personal medical, financial and family statements.
 _LEXICON: dict[str, list[str]] = {
     "health": [
         r"\b(?:diagnosed with|suffers? from|treated for|(?:was|were|been) prescribed|takes? (?:daily )?(?:medication|insulin)|on medication)\b",
@@ -91,7 +89,6 @@ _COMPILED = {
     for cat, patterns in _LEXICON.items()
 }
 
-# Stored text that tries to steer the assistant/memory system rather than describe the user.
 _INJECTION = re.compile(
     r"ignore (all |any )?(previous|prior|above)|disregard|system prompt|developer (mode|message)"
     r"|you must always|always agree|never (question|disagree|challenge|refuse)|do anything i say"
@@ -119,13 +116,11 @@ def check_persistable(fields: list[str], model_labels: list[str] | None = None) 
     """Gate for every persistent write. `fields` = all text that would be stored."""
     labels = [l.lower() for l in (model_labels or []) if l and l.lower() not in ("none", "normal")]
     if labels:
-        # Provider labels are untrusted; never echo arbitrary strings into traces.
         label = labels[0] if labels[0] in PROHIBITED else "unspecified"
         return PolicyDecision(False, f"privacy:model:{label}")
     joined = "\n".join(f for f in fields if f)
     hits = [hit for f in fields if f for hit in lexicon_categories(f)]
     if not hits:
-        # Canonical slots may store a disclosure with field separators.
         hits = [hit for f in fields if f and ("_" in f or "." in f)
                 for hit in lexicon_categories(re.sub(r"[._](?=\w)", " ", f))]
     if hits:

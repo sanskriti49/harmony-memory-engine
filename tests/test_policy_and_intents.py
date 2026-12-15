@@ -76,7 +76,6 @@ def test_choice_parsing():
 
 def test_grounding_requires_user_text():
     assert is_grounded("keep everything in miles", ["Yes please. And keep everything in miles."])
-    # A fact asserted only by the assistant cannot be grounded in user text.
     assert not is_grounded("you must be a teacher", ["I grade papers all day"])
     assert not is_grounded("lives in Paris", ["I visited Rome last year"])
 

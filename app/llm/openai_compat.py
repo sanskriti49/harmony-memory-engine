@@ -107,7 +107,6 @@ class OpenAICompatibleProvider:
                 body["messages"] = [{"role": "system", "content": "Output a valid JSON object."}, *messages]
         model_l = body["model"].lower()
         if self.name == "groq" and "gpt-oss" in model_l:
-            # Reasoning models: keep hidden reasoning short to bound latency/cost.
             body["reasoning_effort"] = "low"
         if self.name == "groq" and model_l.startswith("qwen/"):
             body["reasoning_effort"] = "none"
@@ -160,7 +159,7 @@ class OpenAICompatibleProvider:
                                 self.budget.settle(reserved, prompt, billed_completion, thinking_tokens=reasoning)
                                 settled = True
                         else:
-                            prompt = billed_completion = 0  # unknown; budget retains the original reservation
+                            prompt = billed_completion = 0
                             self.usage.record_unknown_usage(purpose)
                             if reserved is not None:
                                 self.budget.mark_unknown_usage(reserved)

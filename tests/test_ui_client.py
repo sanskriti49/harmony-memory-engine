@@ -2,7 +2,6 @@ from pathlib import Path
 import importlib
 import sys
 
-from app.main import app
 from ui.client import BackendClient, UserSessionState
 from ui.offline_demo import create_offline_demo_backend
 
@@ -74,10 +73,32 @@ def test_offline_demo_ui_backend_end_to_end(tmp_path: Path):
         del_res = client.delete_memory("alice", mems2["residence.city"]["memory_id"])
         assert del_res["deleted"] == [mems2["residence.city"]["memory_id"]]
 
-        # Guest mode does not persist or use account memories
         r_guest = client.chat("alice", None, "I live in Tokyo", guest=True)
         assert r_guest["status"] == "ok"
         assert "residence.city" not in {m["key"] for m in client.list_memories("alice")}
     finally:
-        app.state.services = None
         svc.close()
+
+
+def test_two_offline_backends_do_not_share_profiles(tmp_path: Path):
+    first, first_svc = create_offline_demo_backend(tmp_path / "first")
+    second, second_svc = create_offline_demo_backend(tmp_path / "second")
+    try:
+        alice = BackendClient(first)
+        other_alice = BackendClient(second)
+        alice.chat("Alice #1", None, "I live in Bengaluru.")
+        assert alice.list_memories("Alice #1")[0]["value"] == "Lives in Bengaluru"
+        assert other_alice.list_memories("Alice #1") == []
+    finally:
+        first_svc.close()
+        second_svc.close()
+
+
+def test_connection_switch_discards_the_previous_backend_thread():
+    sess = UserSessionState(connection="offline", thread_id="t_123", guest_mode=True,
+                            saving_enabled=False, messages=[{"role": "user", "content": "hi"}])
+    sess.switch_connection("offline")
+    assert sess.thread_id == "t_123"
+    sess.switch_connection("http://127.0.0.1:8000")
+    assert sess.thread_id is None and not sess.messages
+    assert not sess.guest_mode and sess.saving_enabled

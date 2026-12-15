@@ -83,7 +83,6 @@ def run_scenarios_5_to_9(
 
     t_start = time.time()
     scenario_reports: list[dict[str, Any]] = []
-    # Keep aggregated stage usage across isolated per-scenario services.
     stage_totals: dict[str, dict[str, Any]] = {}
     all_errors: dict[str, int] = {}
     last_err_detail = ""
@@ -195,7 +194,6 @@ def run_scenarios_5_to_9(
                                 persistent_halt = aborted_reason
                             break
                         else:
-                            # Reset consecutive counter only after a step actually completed an LLM call cleanly.
                             if sum(snap_u.get("calls", {}).values()) > 0:
                                 consecutive_transient = 0
 

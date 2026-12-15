@@ -25,7 +25,9 @@ from app.memory.contracts import (
 from app.memory.privacy import check_persistable
 
 
-_OPAQUE_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+_SOURCE_REFERENCE = re.compile(
+    r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|t_[0-9a-f]{12}:m[0-9]+)", re.I,
+)
 
 
 class RepositoryError(Exception):
@@ -59,7 +61,6 @@ VOLATILE_PLACEHOLDER = "[conversation text is temporary]"
 TRANSCRIPT_CACHE_LIMIT = 2048
 
 _EXTRA_SCHEMA = [
-    # Conversation threads and their owner. A thread id is never shared across users.
     """CREATE TABLE IF NOT EXISTS threads (
         thread_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -67,7 +68,6 @@ _EXTRA_SCHEMA = [
         do_not_store INTEGER NOT NULL DEFAULT 0
     )""",
     "CREATE INDEX IF NOT EXISTS idx_threads_user ON threads(user_id)",
-    # Thread transcript (short-term, per-thread). Not long-term memory.
     """CREATE TABLE IF NOT EXISTS messages (
         message_id TEXT PRIMARY KEY,
         thread_id TEXT NOT NULL,
@@ -81,19 +81,16 @@ _EXTRA_SCHEMA = [
         UNIQUE(thread_id, idx)
     )""",
     "CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id)",
-    # Source messages whose derived memories were forgotten: value-free suppression list.
     """CREATE TABLE IF NOT EXISTS suppressed_sources (
         user_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         PRIMARY KEY (user_id, message_id)
     )""",
-    # "Forget everything" watermark: writes sourced at or before it are refused.
     """CREATE TABLE IF NOT EXISTS user_watermarks (
         user_id TEXT PRIMARY KEY,
         forget_all_before TEXT NOT NULL
     )""",
-    # Extraction jobs carry identifiers only, never message or memory content.
     """CREATE TABLE IF NOT EXISTS extraction_jobs (
         job_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -106,7 +103,7 @@ _EXTRA_SCHEMA = [
         updated_at TEXT NOT NULL,
         UNIQUE(user_id, message_id)
     )""",
-    # Developer traces: identifiers, reason codes and scores only.
+    "CREATE INDEX IF NOT EXISTS idx_extraction_jobs_status ON extraction_jobs(status, created_at)",
     """CREATE TABLE IF NOT EXISTS traces (
         trace_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -239,8 +236,6 @@ class SQLiteMemoryRepository:
                 );
                 """
             )
-            # Phase-1 tombstones were UNIQUE(user_id, key_hash) and timeless, which blocked
-            # deliberate re-disclosure forever and could not order against in-flight writes.
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(tombstones);").fetchall()}
             if cols and "deleted_at" not in cols:
                 conn.execute("DROP TABLE tombstones;")
@@ -275,7 +270,6 @@ class SQLiteMemoryRepository:
             wcols = {r["name"] for r in conn.execute("PRAGMA table_info(user_watermarks);")}
             if "history_before" not in wcols:
                 conn.execute("ALTER TABLE user_watermarks ADD COLUMN history_before TEXT")
-                # Legacy transcripts may include secrets, assistant echoes and opt-outs.
                 conn.execute("UPDATE messages SET content = ?, redacted = 1, no_store = 1",
                              (VOLATILE_PLACEHOLDER,))
                 conn.execute("DELETE FROM traces")
@@ -285,8 +279,6 @@ class SQLiteMemoryRepository:
                     if not self._persistable_record(self._row_to_record(row)):
                         conn.execute("DELETE FROM memories WHERE memory_id = ?", (row["memory_id"],))
             if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
-                # SQLite supports BLOB values in the original TEXT-affinity columns.
-                # Pack existing vectors once so retrieval no longer reparses JSON on every read.
                 for row in conn.execute(
                     """SELECT memory_id, embedding_json, aux_embedding_json FROM memories
                        WHERE typeof(embedding_json) = 'text' OR typeof(aux_embedding_json) = 'text'"""
@@ -305,14 +297,12 @@ class SQLiteMemoryRepository:
 
     @staticmethod
     def _persistable(key: str, value: str, category: str, sensitivity: str, metadata: dict) -> bool:
-        # Check keys as well as values. Direct repository callers can supply nested metadata.
         fields = [key, value, category]
         provenance = metadata.get("provenance")
-        # Generated v4 source references are not disclosure text. Other provenance
-        # values are screened with the remaining metadata.
+        # Exempt opaque UUID message IDs in provenance whose digits may resemble credentials.
         if isinstance(provenance, list):
             metadata = dict(metadata, provenance=[
-                mid for mid in provenance if not (isinstance(mid, str) and _OPAQUE_UUID.fullmatch(mid))
+                mid for mid in provenance if not (isinstance(mid, str) and _SOURCE_REFERENCE.fullmatch(mid))
             ])
         pending = [metadata]
         while pending:
@@ -755,8 +745,6 @@ class SQLiteMemoryRepository:
                 error=str(exc),
             )
 
-    # --- Ingestion checkpoints & tombstones ---
-
     def get_checkpoint(self, user_id: str, conversation_id: str) -> Optional[dict[str, Any]]:
         """Return checkpoint state for (user_id, conversation_id), if any."""
         with self._connect() as conn:
@@ -797,8 +785,6 @@ class SQLiteMemoryRepository:
                 """,
                 (user_id, conversation_id, last_message_index, int(do_not_store), ts),
             )
-
-    # --- Tombstones (value-free, time-ordered) ---
 
     @staticmethod
     def hash_canonical_key(canonical_key: str) -> str:
@@ -870,8 +856,6 @@ class SQLiteMemoryRepository:
                 (user_id, key_hash, _to_iso_us(as_of)),
             ).fetchone()
         return row is not None
-
-    # --- Threads & transcript (short-term, per-thread state) ---
 
     def ensure_thread(self, user_id: str, thread_id: str, now: Optional[datetime] = None) -> None:
         """Create a thread owned by user_id, or verify ownership. Raises on cross-user use."""
@@ -954,6 +938,16 @@ class SQLiteMemoryRepository:
                 (user_id, thread_id),
             ).fetchone()
         return bool(row["do_not_store"]) if row else False
+
+    def thread_memory_state(self, user_id: str, thread_id: str) -> tuple[bool, bool]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT guest, do_not_store FROM threads WHERE thread_id = ? AND user_id = ?",
+                (thread_id, user_id),
+            ).fetchone()
+        if row is None:
+            raise MemoryNotFoundError("thread not found")
+        return bool(row["guest"]), bool(row["do_not_store"])
 
     def append_message(
         self,
@@ -1075,8 +1069,6 @@ class SQLiteMemoryRepository:
                 if entry and entry[0] == user_id:
                     self._transcript.pop(message_id)
 
-    # --- Suppression & watermarks ---
-
     def _suppress_sources_tx(
         self, conn: sqlite3.Connection, user_id: str, message_ids: list[str]
     ) -> None:
@@ -1138,8 +1130,6 @@ class SQLiteMemoryRepository:
         with self.transaction() as conn:
             self._retire_history_tx(conn, user_id, at, bulk=False)
         self._drop_transcript(user_id, before=at)
-
-    # --- Guarded, transactional memory writes ---
 
     def _write_guard_tx(
         self,
@@ -1229,7 +1219,7 @@ class SQLiteMemoryRepository:
                     raise MemoryNotFoundError(target_memory_id)
                 cur_obs = existing["source_observed_at"]
                 if cur_obs and _to_iso_us(candidate.source_observed_at) < cur_obs:  # type: ignore[arg-type]
-                    # Older information must not overwrite newer state (out-of-order processing).
+                    # Reject out-of-order writes older than persisted state.
                     raise WriteRejectedError("older_than_current")
                 meta = json.loads(existing["metadata_json"] or "{}")
                 new_meta = self._candidate_metadata(candidate)
@@ -1288,8 +1278,6 @@ class SQLiteMemoryRepository:
             )
         return True
 
-    # --- Forgetting ---
-
     def forget_memories(
         self,
         user_id: str,
@@ -1342,24 +1330,29 @@ class SQLiteMemoryRepository:
         self._drop_transcript(user_id, before=requested_at)
         return count
 
-    # --- Extraction jobs (identifiers only) ---
-
-    def enqueue_job(self, user_id: str, thread_id: str, message_id: str) -> Optional[str]:
-        """Create a pending job; returns None if this message was already queued (idempotent)."""
-        ts = _to_iso(_utc_now())
+    def enqueue_job(self, user_id: str, thread_id: str, message_id: str, *, running: bool = False) -> Optional[str]:
+        """Create a job, optionally reserved by the synchronous caller in the same transaction."""
+        ts = _to_iso_us(_utc_now())
         job_id = str(uuid.uuid4())
         with self.transaction() as conn:
             cur = conn.execute(
                 """INSERT OR IGNORE INTO extraction_jobs
-                   (job_id, user_id, thread_id, message_id, status, created_at, updated_at)
-                   SELECT ?, m.user_id, m.thread_id, m.message_id, 'pending', ?, ?
+                   (job_id, user_id, thread_id, message_id, status, attempts, created_at, updated_at)
+                   SELECT ?, m.user_id, m.thread_id, m.message_id, ?, ?, ?, ?
                    FROM messages m JOIN threads t ON t.thread_id = m.thread_id
                    WHERE m.user_id = ? AND m.thread_id = ? AND m.message_id = ?
                      AND m.role = 'user' AND m.no_store = 0 AND m.redacted = 0
                      AND t.do_not_store = 0 AND t.guest = 0;""",
-                (job_id, ts, ts, user_id, thread_id, message_id),
+                (job_id, "running" if running else "pending", int(running), ts, ts, user_id, thread_id, message_id),
             )
             return job_id if cur.rowcount == 1 else None
+
+    def next_pending_job_id(self) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT job_id FROM extraction_jobs WHERE status = 'pending' ORDER BY created_at, rowid LIMIT 1"
+            ).fetchone()
+        return row["job_id"] if row else None
 
     def set_job_status(
         self, job_id: str, status: str, error: Optional[str] = None, only_if: Optional[tuple[str, ...]] = None,
@@ -1398,8 +1391,6 @@ class SQLiteMemoryRepository:
                 "SELECT * FROM extraction_jobs WHERE user_id = ? AND message_id = ?", (user_id, message_id),
             ).fetchone()
         return dict(row) if row else None
-
-    # --- Traces (identifiers, reason codes, scores; never memory values) ---
 
     def save_trace(self, trace_id: str, user_id: str, thread_id: Optional[str], payload: dict[str, Any]) -> None:
         with self.transaction() as conn:

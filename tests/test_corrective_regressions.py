@@ -120,6 +120,22 @@ def test_guest_never_gets_owner_history_or_memory(svc):
     assert [r.value for r in svc.engine.list_memories("reader")] == ["Adopts greyhounds"]
 
 
+def test_flush_drains_pending_work_from_sqlite(make_services):
+    svc = make_services(mode="background")
+    try:
+        first = svc.assistant.new_thread("reader")
+        prior = svc.engine.record_message("reader", first, "user", "I drink oolong.")
+        job = svc.repo.enqueue_job("reader", first, prior["message_id"])
+        svc.llm.add("extraction", extraction(prop(key="tea", value="Drinks oolong", evidence="drink oolong")))
+        svc.assistant.run_turn("another", None, "I am picking a desk.")
+        svc.engine.flush()
+        assert svc.repo.get_job(job)["status"] == "done"
+        assert [m.value for m in svc.engine.list_memories("reader")] == ["Drinks oolong"]
+        assert svc.engine.list_memories("another") == []
+    finally:
+        svc.close()
+
+
 def test_unmatched_named_forget_cancels_in_flight_extraction(make_services):
     svc = make_services(mode="background")
     started, release = Event(), Event()
@@ -177,7 +193,6 @@ def test_wrong_alias_across_multiple_projects_and_contexts_is_rejected(svc):
               value="Building a billing portal at work", evidence="billing portal at work"),
          prop(key="project.side.gardening", kind="project",
               value="Building a gardening tracker on weekends", evidence="gardening tracker on weekends"))
-    # Model mistakenly picks gardening alias E2 while evidence clearly updates billing portal.
     res = _say(svc, "Good news, I finished the billing portal!",
                prop(action="update", target="E2", key="project.side.gardening",
                     value="Finished the billing portal at work", evidence="finished the billing portal"))
@@ -212,7 +227,6 @@ def test_contextual_language_and_unit_and_invalidation_target_guards(svc):
               value="Prefers Julia for ML", evidence="Julia for ML"),
          prop(key="preference.units.distance", kind="preference",
               value="Prefers miles for running", evidence="measure runs in miles"))
-    # Wrong language scope alias + wrong unit dimension
     _say(svc, "Switched to Swift for Android and Celsius for weather.",
          prop(action="update", target="E2", key="preference.lang.android",
               value="Prefers Swift for Android", evidence="Swift for Android"),
@@ -222,7 +236,6 @@ def test_contextual_language_and_unit_and_invalidation_target_guards(svc):
     assert by_key["preference.lang.ml"] == "Prefers Julia for ML"
     assert by_key["preference.units.distance"] == "Prefers miles for running"
 
-    # Invalidation targeting wrong company alias
     _say(svc, "I work at Northwind and consult for Fabrikam.",
          prop(key="job.northwind", value="Works at Northwind", evidence="work at Northwind"),
          prop(key="job.fabrikam", value="Consults for Fabrikam", evidence="consult for Fabrikam"))
@@ -259,7 +272,6 @@ def test_contextual_retrieval_paraphrases_positive_and_negative(make_services, m
         r.memory.value for r in svc.engine.retrieve("reader", "My editor wants me to rewrite chapter 2 dialogue")
     }
 
-    # Negative non-intrusive checks
     for unrelated in (
         "What is the capital of Peru?",
         "How do I sort a list in Python?",
@@ -277,7 +289,6 @@ def test_one_time_search_rejected_and_job_search_forgetting_preserves_career_exp
               evidence="need recommendations for coworking spaces near Madhapur"))
     assert [m.value for m in svc.engine.list_memories("reader")] == ["Lives in Hyderabad"]
 
-    # Job search conversation creates search goal + job-search portfolio intro; earlier career fact is standalone
     _say(svc, "I have 7 years of backend engineering experience.",
          prop(key="career.experience", kind="fact",
               value="Has 7 years of backend engineering experience",
@@ -291,7 +302,6 @@ def test_one_time_search_rejected_and_job_search_forgetting_preserves_career_exp
               evidence="portfolio intro says I build reliable APIs", applies_when="job search application material"))
 
     svc.llm.add("forget_resolve", lambda msgs: (
-        # Verify sibling portfolio_intro from same conversation was included alongside goal.job_search
         {"scope": "group", "targets": [
             ln.split(":", 1)[0]
             for ln in msgs[-1]["content"].splitlines()

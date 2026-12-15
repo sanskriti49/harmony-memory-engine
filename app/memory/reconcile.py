@@ -83,7 +83,6 @@ _ONGOING_HEAD = re.compile(
     r"^(Building|Developing|Working on|Writing|Preparing(?:\s+for)?|"
     r"Designing|Creating|Implementing|Planning|Organizing|Making|Drafting)\b",
 )
-# A request to provide a result now is not evidence of an enduring goal.
 _IMMEDIATE_REQUEST = re.compile(
     r"^(?:(?:please|can you|could you|would you|i need you to)\s+)?"
     r"(?:find|recommend|suggest|show|give|list|choose|pick|look up|search for|"
@@ -96,7 +95,6 @@ _ENDURING_INTENT = re.compile(
 _CLAUSE = re.compile(r"(?<=[.!?;])\s+|(?:,\s*|\s+and\s+)(?=(?:i|we|my|our|need|please)\b)", re.I)
 _ENTITY_CATEGORIES = frozenset({"project", "goal", "event", "relationship"})
 
-# Generic slot and lifecycle words carry no evidence of entity identity.
 _SLOT_WORDS = content_stems(
     "account owner fact event goal project status preference relationship "
     "active cancelled building changed completed done finished started working "
@@ -148,7 +146,6 @@ def _guard_composite_partial_update(
         return p, None
     ev_low = evidence_clause.lower()
     val_low = p.value.lower()
-    # 1. Never allow an update touching only one entity to erase an unmentioned sibling.
     erased_untouched = [
         ent for ent in target_entities
         if ent.lower() not in ev_low and ent.lower() not in val_low
@@ -156,9 +153,6 @@ def _guard_composite_partial_update(
     if erased_untouched:
         return None, "partial_update_erases_sibling"
 
-    # 2. When a composite record drops the transitioned entity mentioned in evidence
-    # (e.g. "deprecated ledger-audit" updated to only "maintains ledger-sync"), retain its
-    # transitioned state explicitly rather than wiping its history.
     dropped_transitioned = [
         ent for ent in target_entities
         if ent.lower() in ev_low and ent.lower() not in val_low
@@ -195,7 +189,6 @@ def _verify_mutation_target(
     now: datetime,
 ) -> Optional[str]:
     """Verify a proposed update/invalidation actually matches the target entity/slot."""
-    # 1. Explicit key points to another existing record rather than target.
     if p.key and p.key != target.canonical_key:
         for rec in all_records:
             if rec.memory_id != target.memory_id and rec.canonical_key == p.key:
@@ -222,10 +215,7 @@ def _verify_mutation_target(
             if old_words and new_words and not old_words & new_words:
                 return "inconsistent_target"
 
-    # User wording gets the deciding vote. The model can repeat its mistaken
-    # alias in the key or value, so those fields cannot manufacture evidence.
     target_stems = _key_stems(target.canonical_key) | _entity_stems(f"{target.value} {old_scope}")
-    # Match one independently grounded operation at a time in compound turns.
     ev_stems = _entity_stems(p.evidence)
     ev_hits = ev_stems & target_stems
     for other in all_records:
@@ -263,7 +253,7 @@ class PlannedOp:
 @dataclass
 class Plan:
     ops: list[PlannedOp] = field(default_factory=list)
-    rejected: list[dict] = field(default_factory=list)  # {"action", "reason"} only
+    rejected: list[dict] = field(default_factory=list)
     error: str | None = None
 
     def reject(self, p: Proposal, reason: str) -> None:
@@ -487,7 +477,6 @@ def plan_operations(
                 continue
 
         if target is not None:
-            # The target defines the slot. A model may omit or rename the key.
             changes: dict = {"key": target.canonical_key}
             if "kind" not in p.model_fields_set or not p.kind:
                 changes["kind"] = target.category
@@ -526,7 +515,6 @@ def plan_operations(
         if not task_ref and target is not None:
             task_ref = str(target.metadata.get("task_ref") or "").strip()
         if task_ref:
-            # Ground task_ref in user text or current/existing goal slots so ungrounded links cannot attach.
             t_stems = _entity_stems(task_ref.replace("_", " ").replace(".", " "))
             user_stems = _entity_stems(" ".join(user_texts))
             slot_stems = {
@@ -555,8 +543,6 @@ def plan_operations(
         signature = (normalize(value), expires_at, normalize(applies))
         op = OperationType.UPDATE if target is not None else OperationType.ADD
         if op == OperationType.ADD:
-            # Similar wording can describe opposite states. Only identical normalized
-            # statements are duplicates here. Repeated paraphrases are handled by slot.
             clash = by_key.get(key)
             if clash and clash.memory_id == "pending":
                 plan.reject(p, "duplicate_slot_in_turn")
@@ -658,7 +644,7 @@ def plan_operations(
             op_reason = p.reason if p.reason == "repaired_completion_update" else p.action
             plan.ops.append(PlannedOp(op, cand, target.memory_id, target.revision, op_reason))
         else:
-            by_key[key] = MemoryRecord(  # reserve the slot within this batch
+            by_key[key] = MemoryRecord(
                 memory_id="pending", user_id="", canonical_key=key, value=value,
                 created_at=now, updated_at=now, expires_at=expires_at, embedding=vec.tolist(),
             )

@@ -57,7 +57,7 @@ NEGATED_REMEMBER = re.compile(r"(?:don'?t|do\s+not|never)\s+remember", re.I)
 @dataclass
 class TurnIntent:
     intent: Intent
-    target: str = ""          # forget target phrase ("" / "that" = anaphoric)
+    target: str = ""
     also_thread_no_store: bool = False
     has_other_content: bool = False
 
@@ -80,9 +80,8 @@ def classify(text: str) -> TurnIntent:
     m = FORGET.search(t) or FORGET_NAMED.search(t)
     if m:
         target = m.group("target").strip()
-        # stop at a sentence boundary so trailing chat isn't part of the target
         if re.match(r"it\s*[,.]?\s*(?:let'?s|never\s*mind|doesn'?t matter|no worries)", target, re.I):
-            return TurnIntent("chat")  # idiom: "forget it, let's move on"
+            return TurnIntent("chat")
         target = re.split(r"[.!?;]\s|,\s*(?=i\b|i'm\b|also\b|and\b|but\b)", target + " ", maxsplit=1,
                           flags=re.I)[0].strip(" .,!?")
         return TurnIntent("forget", target=target)

@@ -49,8 +49,8 @@ class ThreadState(TypedDict, total=False):
     thread_id: str
     turn: int
     route: str
-    pending: Optional[dict]        # {"kind": "forget", "options": [memory_id], "asks": int}
-    last_memory_ids: list[str]     # memories used or written in the previous turn
+    pending: Optional[dict]
+    last_memory_ids: list[str]
     trace_id: str
 
 
@@ -62,7 +62,7 @@ class TurnContext:
     message_id: str
     message_idx: int
     observed_at: datetime
-    replay: bool = False           # dataset replay: assistant replies come from the dataset
+    replay: bool = False
     guest: bool = False
     response_model: str | None = None
     scratch: dict[str, Any] = field(default_factory=dict)
@@ -71,8 +71,6 @@ class TurnContext:
 def _ctx(runtime: Runtime[TurnContext]) -> TurnContext:
     return runtime.context
 
-
-# ------------------------------------------------------------------ nodes
 
 def interpret_intent(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
@@ -89,10 +87,8 @@ def resolve_reference(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     c = _ctx(runtime)
     intent = c.scratch["intent"]
     eng = c.engine
-    # Memory commands are never themselves mined for memories.
     eng.repo.mark_message_no_store(state["user_id"], c.message_id, redact=True)
     if intent.intent == "decline_store" and intent.has_other_content:
-        # "My PIN is 1234, don't remember this": declining the current message is enough.
         c.scratch["forget"] = {"deleted": [], "declined": True}
         return {"route": "respond_chat"}
     phrase, anaphoric, group = parse_target(intent.target)
@@ -124,8 +120,7 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
     """Ask which memory to forget; resumes with the user's actual next message."""
     pending = state.get("pending") or {}
     options: list[str] = list(pending.get("options", []))
-    # Only ids go into the interrupt payload (it is checkpointed); labels are
-    # resolved against current records by the API when presenting it.
+    # Checkpoint only memory IDs so labels stay fresh and privacy-screened.
     revisions = pending.get("revisions") or {}
     interrupt({"type": "clarify_forget", "options": options, "revisions": revisions})
     c = _ctx(runtime)
@@ -151,7 +146,6 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
         intent = classify(c.text)
         moved_on = intent.intent != "chat" or c.text.strip().endswith("?") or len(c.text.split()) > 6
         if moved_on or pending.get("asks", 0) + 1 >= MAX_CLARIFY_ASKS:
-            # The user moved on: drop the question, delete nothing, handle the new message.
             c.scratch["intent"] = intent
             c.scratch["clarify_abandoned"] = True
             return {"pending": None, "route": intent.intent}
@@ -173,6 +167,7 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     if state.get("route") == "forget_all":
         n = eng.delete_all(uid, requested_at=c.observed_at)
         c.scratch["forget"] = {"deleted_count": n, "all": True}
+        c.scratch["history_retired"] = True
         reply = (f"Done. I've deleted everything I had remembered about you ({n} item{'s' if n != 1 else ''})."
                  if n else "There was nothing stored about you, and I won't keep anything from before this point.")
     else:
@@ -181,6 +176,7 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         c.scratch["forget"] = {"deleted_ids": deleted, "requested": ids}
         none_kind = c.scratch.get("forget_none")
         if deleted:
+            c.scratch["history_retired"] = True
             reply = f"Done. I've forgotten {'that' if len(deleted) == 1 else f'those {len(deleted)} things'}."
         elif none_kind == "cancelled":
             reply = "Okay, I haven't deleted anything."
@@ -191,8 +187,8 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         else:
             if none_kind == "none":
                 eng.repo.retire_history(uid, c.observed_at)
+                c.scratch["history_retired"] = True
             reply = "I don't have anything like that stored, and I won't keep it."
-    # The request itself may quote the forgotten fact: redact it in the transcript.
     eng.repo.mark_message_no_store(uid, c.message_id, redact=True)
     c.scratch["reply"] = reply
     c.scratch["reply_persist"] = reply
@@ -210,8 +206,7 @@ def inspect_memories(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         reply = ("Here's what I remember about you:\n" + "\n".join(lines)
                  + "\nYou can ask me to forget any of these.")
     c.scratch["reply"] = reply
-    # The listing is shown to the user but not copied into the transcript, so a
-    # later deletion does not leave a copy behind.
+    # Omit memory listings from the transcript so later deletions leave no copy.
     c.scratch["reply_persist"] = f"[listed {len(recs)} saved memories]"
     c.scratch["inspected_ids"] = [r.memory_id for r in recs]
     return {"route": "done", "last_memory_ids": [r.memory_id for r in recs]}
@@ -242,9 +237,9 @@ def extract_candidates(state: ThreadState, runtime: Runtime[TurnContext]) -> dic
     truthfully state what was (not) saved."""
     c = _ctx(runtime)
     eng = c.engine
-    job_id = eng.repo.enqueue_job(state["user_id"], state["thread_id"], c.message_id)
+    job_id = eng.repo.enqueue_job(state["user_id"], state["thread_id"], c.message_id, running=True)
     c.scratch["job_id"] = job_id
-    if job_id is None or not eng.repo.set_job_status(job_id, "running", only_if=("pending",)):
+    if job_id is None:
         c.scratch["write"] = WriteReport(skipped_reason="already_processed")
         return {"route": "respond"}
     try:
@@ -415,8 +410,6 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     return {"route": "done", "trace_id": trace_id}
 
 
-# ------------------------------------------------------------------ routing
-
 def _after_interpret(state: ThreadState) -> str:
     return {
         "clarify": "clarify",
@@ -481,16 +474,17 @@ def build_graph(checkpointer=None):
     return g.compile(checkpointer=checkpointer)
 
 
-# ------------------------------------------------------------------ service
-
 @dataclass
 class TurnResult:
     thread_id: str
     reply: Optional[str]
-    status: str                      # "ok" | "clarification_needed" | "degraded"
+    status: str
     trace_id: Optional[str] = None
     clarification: Optional[dict] = None
     message_id: str = ""
+    guest: bool = False
+    saving_enabled: bool = True
+    history_retired: bool = False
 
 
 def sqlite_checkpointer(path: str):
@@ -551,34 +545,38 @@ class Assistant:
         t0 = time.perf_counter()
         if thread_id is None:
             thread_id = self.new_thread(user_id)
-        self.engine.ensure_thread(user_id, thread_id, now=observed_at)  # ownership check
+        self.engine.ensure_thread(user_id, thread_id, now=observed_at)
         with self.engine.user_lock(user_id):
             repo = self.engine.repo
             observed_at = observed_at or datetime.now(timezone.utc)
-            guest = guest or is_guest_source(text)
+            thread_guest, no_store = repo.thread_memory_state(user_id, thread_id)
+            guest = guest or thread_guest or is_guest_source(text)
+            history_retired = False
             cfg = self._config(thread_id)
-            if guest and not repo.thread_is_guest(user_id, thread_id):
+            if guest and not thread_guest:
                 repo.set_thread_guest(user_id, thread_id)
                 self.checkpointer.delete_thread(thread_id)
-            guest = guest or repo.thread_is_guest(user_id, thread_id)
+                history_retired = True
             msg = self.engine.record_message(user_id, thread_id, "user", text,
                                              observed_at, message_id=message_id)
             if msg["existing"] or msg["redacted"]:
-                # Duplicate delivery / replay of an already-processed message: never re-run
-                # commands or extraction for it (prevents resurrection and double deletes).
-                return TurnResult(thread_id, None, "duplicate", message_id=msg["message_id"])
+                # Skip already-processed messages so duplicate delivery remains idempotent.
+                return TurnResult(thread_id, None, "duplicate", message_id=msg["message_id"], guest=guest,
+                                  saving_enabled=not (guest or no_store), history_retired=history_retired)
             if not guest and not is_injection_source(text):
                 intent = classify(text)
                 if intent.intent == "thread_no_store" or intent.also_thread_no_store:
                     repo.set_thread_do_not_store(user_id, thread_id, requested_at=observed_at)
                     self.checkpointer.delete_thread(thread_id)
+                    no_store = history_retired = True
             ctx = TurnContext(self.engine, self.llm, text, msg["message_id"], msg["idx"],
                               msg["observed_at"], replay=replay, guest=guest, response_model=self.response_model)
             ctx.scratch["t0"] = t0
             snap = self.graph.get_state(cfg)
             if getattr(snap, "interrupts", None) and is_injection_source(text):
                 repo.mark_message_no_store(user_id, msg["message_id"], redact=True)
-                return TurnResult(thread_id, "The memory question is still open.", "ok", message_id=msg["message_id"])
+                return TurnResult(thread_id, "The memory question is still open.", "ok", message_id=msg["message_id"],
+                                  guest=guest, saving_enabled=not (guest or no_store))
             with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
                 ctx.scratch["usage"] = usage
                 if getattr(snap, "interrupts", None):
@@ -589,12 +587,15 @@ class Assistant:
             if interrupts:
                 pres = self._present(user_id, {**interrupts[0].value, "_now": ctx.observed_at})
                 return TurnResult(thread_id, pres["question"], "clarification_needed",
-                                  clarification=pres, message_id=msg["message_id"])
+                                  clarification=pres, message_id=msg["message_id"], guest=guest,
+                                  saving_enabled=not (guest or no_store), history_retired=history_retired)
             status = "degraded" if ctx.scratch.get("degraded") else "ok"
             if ctx.scratch.get("forget", {}).get("all"):
                 self.forget_thread_state(user_id)
             return TurnResult(thread_id, ctx.scratch.get("reply"), status,
-                              trace_id=ctx.scratch.get("trace_id"), message_id=msg["message_id"])
+                              trace_id=ctx.scratch.get("trace_id"), message_id=msg["message_id"], guest=guest,
+                              saving_enabled=not (guest or no_store),
+                              history_retired=history_retired or bool(ctx.scratch.get("history_retired")))
 
     def forget_thread_state(self, user_id: str) -> None:
         """Drop checkpointed thread state (ids only) for all of a user's threads."""

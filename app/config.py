@@ -30,11 +30,8 @@ class Settings(BaseSettings):
     llm_timeout_s: float = Field(default=30.0, gt=0, le=120)
     llm_max_retries: int = Field(default=1, ge=0, le=3)
     llm_validation_retries: int = Field(default=1, ge=0, le=1)
-    # Longest provider Retry-After we will sleep for before giving up on a call.
     llm_max_retry_wait_s: float = Field(default=5.0, ge=0, le=60)
 
-    # "background": ordinary extraction runs after the reply on a worker thread.
-    # "sync": extraction completes before the turn returns (deterministic eval).
     extraction_mode: Literal["background", "sync"] = "background"
 
     model_config = SettingsConfigDict(

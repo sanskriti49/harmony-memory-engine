@@ -122,7 +122,6 @@ def _historical_retrieval(root, dataset, embedder):
             for conv in parse_conversations_jsonl(dataset, strict=True).conversations:
                 cid, user = conv.conversation_id, conv.user_id
                 if cid in probes:
-                    # Each query gets its own isolated copy of the preceding state.
                     state = previous.get(user, [])
                     pairs = [row.split(": ", 1) for row in state]
                     vectors = embedder.embed([value for _, value in pairs])

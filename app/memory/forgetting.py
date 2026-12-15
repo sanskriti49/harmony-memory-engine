@@ -26,7 +26,7 @@ from app.memory.embeddings import valid_content_vectors
 from app.memory.text import normalize, overlap
 
 CANDIDATE_MIN = 0.42
-CANDIDATE_MIN_LLM = 0.25   # the LLM chooses among weaker candidates; rules alone need stronger ones
+CANDIDATE_MIN_LLM = 0.25
 CLEAR_WIN = 0.55
 CLEAR_MARGIN = 0.12
 
@@ -90,11 +90,6 @@ def resolve(
             return ForgetResolution("ambiguous", options=[r.memory_id for r in written], method="provenance")
         used = [r for r in records if r.memory_id in set(recently_used_ids)]
         if prev_ids:
-            # Nothing stored from the last message (yet): decline it so a pending or
-            # replayed extraction cannot store it later. If the last reply used stored
-            # memories, "that" may also mean one of them -> ask.
-            # Even a single memory used in the last reply competes with "what I just said"
-            # as the referent, so ask rather than guess (the last message is declined anyway).
             if used:
                 return ForgetResolution("ambiguous", options=[r.memory_id for r in used],
                                         suppress_message_ids=list(prev_ids), method="recently_used")
@@ -132,7 +127,6 @@ def resolve(
         return ForgetResolution("none", method="semantic")
 
     if llm is not None and (llm_scored or exact):
-        # Put explicit matches first. Fill remaining slots by relevance and provenance.
         llm_scored = ([(CLEAR_WIN, r) for r in exact]
                       + [(score, r) for score, r in llm_scored if r.memory_id not in exact_ids])[:8]
         seen_ids = {r.memory_id for _, r in llm_scored}
@@ -184,9 +178,6 @@ def resolve(
             ):
                 return ForgetResolution("ambiguous", options=options[:8], method="llm")
 
-            # Authorize group siblings via grounded link rather than conversation proximity alone:
-            # exact match, strong direct match (>= CANDIDATE_MIN), explicit task_ref linkage to an
-            # anchor target, or same-conversation slot/topic anchor with positive phrase overlap.
             anchors = [
                 r for s, r in llm_scored
                 if r.memory_id in ids and (r.memory_id in exact_ids or (not exact_ids and s >= CANDIDATE_MIN))

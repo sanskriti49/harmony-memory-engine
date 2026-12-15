@@ -116,7 +116,6 @@ class RequestBudget:
         input_rate_per_1m: float | None = None,
         output_rate_per_1m: float | None = None,
     ) -> BudgetReservation:
-        # UTF-8 bytes plus framing are a conservative text-token estimate.
         estimated = 32 + sum(16 + len(m["content"].encode("utf-8")) for m in messages)
         if response_schema is not None:
             estimated += len(json.dumps(response_schema, ensure_ascii=False).encode("utf-8"))
@@ -143,7 +142,7 @@ class RequestBudget:
                     wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
                     if wait <= 0:
                         break
-                    # Add tiny timer-tick slack on OSes (e.g. Windows 15.6ms timer) so observed_min_gap_s >= min_interval_s.
+                    # Include OS timer slack so observed spacing never falls short of min_interval_s.
                     time.sleep(wait + 0.005)
             self._last_request_at = time.monotonic()
             self._start_times.append(self._last_request_at)

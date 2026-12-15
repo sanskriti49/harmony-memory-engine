@@ -156,7 +156,7 @@ def run_pass(
         max_requests=44,
         max_input_tokens=55000,
         max_output_tokens=12000,
-        min_interval_s=5.05,  # small Windows timer cushion so observed_min_gap_s >= 5.0
+        min_interval_s=5.05,
         max_cost_usd=0.0465,
     )
     t_start = time.time()

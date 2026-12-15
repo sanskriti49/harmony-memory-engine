@@ -21,7 +21,6 @@ if str(ROOT) not in sys.path:
 from evaluation import live_generalization_eval as runner
 from scripts.select_and_run_generalization import MultiModelCumulativeBudget
 
-# Ordered per explicit user authorization (no gemini-3.5-flash-lite).
 AUTHORIZED_MODELS = [
     {"model": "gemini-3.1-flash-lite", "in_rate": 0.25, "out_rate": 1.50,
      "tier": "Flash-Lite (primary authorized)"},
@@ -57,7 +56,6 @@ def run_sequence(authorize_inference: bool = False) -> dict:
     for cand in AUTHORIZED_MODELS:
         if budget.stop_reason:
             break
-        # Require enough remaining headroom to run at least 1 meaningful turn cleanly.
         if budget.attempts >= budget.max_requests:
             budget.stop("request_budget")
             break
@@ -109,10 +107,8 @@ def run_sequence(authorize_inference: bool = False) -> dict:
             "totals": report["token_summary"].get("totals", {}),
         })
 
-        # Stop immediately if the whole suite finished without provider interruption.
         if incomplete_count == 0:
             break
-        # Otherwise only continue to the next authorized model if a non-budget provider issue interrupted.
         if not budget.clear_candidate_stop():
             break
 
