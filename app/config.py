@@ -1,6 +1,7 @@
-from typing import Literal
+import re
+from typing import Literal, Optional
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
 
+    # A local SQLite file, or a hosted Postgres address (postgresql://...), which also holds the chat checkpoints.
     database_url: str = "sqlite:///./data/harmony_memory.db"
     checkpoint_db_path: str = "./data/graph_checkpoints.db"
     embedding_model: str = "all-MiniLM-L6-v2"
@@ -43,8 +45,9 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     demo_chats_per_day: int = Field(default=1000, ge=1)
     demo_folder: str = Field(default="", exclude=True)  # set while the demo runs
-    # Adds sign-up to the public demo. Accounts live in DATABASE_URL, so that folder must survive a restart.
-    accounts: bool = False
+    # Adds sign-up to the public demo. Accounts live in DATABASE_URL, so it must survive a restart.
+    # Left unset, a demo with a hosted database has accounts and any other server doesn't.
+    accounts: Optional[bool] = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -52,10 +55,28 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def tidy_database_url(cls, value: str) -> str:
+        """Database websites often offer a whole command to copy (psql 'postgresql://...'), so find the address in it."""
+        address = re.search(r"postgres(?:ql)?://[^\s'\"]+", str(value))
+        return address[0] if address else str(value).strip() or cls.model_fields["database_url"].default
+
+    @field_validator("accounts", mode="before")
+    @classmethod
+    def blank_means_unset(cls, value: object) -> object:
+        return None if value == "" else value
+
     @model_validator(mode="after")
     def accounts_need_separate_workspaces(self) -> "Settings":
+        if self.accounts is None:
+            self.accounts = self.demo_mode and self.hosted_database
         self.demo_mode = self.demo_mode or self.accounts
         return self
+
+    @property
+    def hosted_database(self) -> bool:
+        return self.database_url.startswith(("postgres://", "postgresql://"))
 
     @property
     def sqlite_path(self) -> str:

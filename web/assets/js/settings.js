@@ -106,7 +106,7 @@ function Profile({ app }) {
   const [name, setName] = useState(""), [asking, setAsking] = useState("");
   const total = app.map.memories.length;
   const kept = app.account ? "are stored in your account on this server. Chat text is never written to disk and clears when the server restarts."
-    : app.guest ? "are kept only while you're visiting, and erased after a day away or when the server restarts." : "are stored on the computer running Harmony. Chat text is never written to disk and clears when it restarts.";
+    : app.guest ? `are erased after a day away${app.accounts ? "" : " or when the server restarts"}. Chat text is never written to disk and clears when it restarts.` : "are stored on the computer running Harmony. Chat text is never written to disk and clears when it restarts.";
   return html`<div class="form"><${NameForm} key=${app.callName} app=${app} action="Save" /></div>
     <${AccountSettings} app=${app} />
     <div class="form"><h3>Profiles</h3><p class="muted">Each profile has its own memories, chats, tasks and settings. ${app.account ? "They're all part of your account." : "Profiles aren't password protected."}</p>

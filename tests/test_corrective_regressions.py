@@ -154,9 +154,9 @@ def test_unmatched_named_forget_cancels_in_flight_extraction(make_services):
     finally:
         release.set()
         svc.engine.flush()
-        svc.close()
     assert not svc.engine.list_memories("reader")
     assert svc.repo.jobs_with_status("cancelled")
+    svc.close()
 
 
 def test_bulk_erases_unsaved_history_and_blocks_unknown_old_replay(svc):

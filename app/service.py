@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from app.accounts import Accounts
 from app.config import Settings, settings as default_settings
-from app.graph.assistant import Assistant, sqlite_checkpointer
+from app.graph.assistant import Assistant, postgres_checkpointer, sqlite_checkpointer
 from app.llm.base import LLMError
 from app.llm.fallback import FallbackLLM
 from app.llm.factory import DEFAULT_BASE_URLS, build_llm, provider_key
@@ -21,7 +21,7 @@ from app.llm.personal import PersonalLLM
 from app.llm.providers import HOSTED, ListingError, chat_models, describe_providers, detect_provider, first_choices, list_models
 from app.memory.embeddings import HashingEmbedder, build_embedder
 from app.memory.engine import MemoryEngine
-from app.storage.sqlite_repo import SQLiteMemoryRepository
+from app.storage.sqlite_repo import SQLiteMemoryRepository, open_repository
 
 log = logging.getLogger("harmony.service")
 
@@ -149,6 +149,7 @@ class Services:
         connection = getattr(self.assistant.checkpointer, "conn", None)
         if connection is not None:
             connection.close()
+        self.repo.close()
         close_llm = getattr(self.llm, "close", None)
         if close_llm is not None:
             close_llm()
@@ -211,13 +212,15 @@ def build_services(cfg: Optional[Settings] = None, *, llm=None, embedder=None,
         llm, cfg = _demo_llm(cfg) if cfg.demo_mode else (build_llm(cfg, budget=budget), cfg)
         if cfg.demo_mode:
             llm = PersonalLLM(llm)
-    repo = SQLiteMemoryRepository(cfg.sqlite_path)
+    repo = open_repository(cfg)
     embedder = embedder or _embedder(cfg.embedding_model, embedding_fallback)
     engine = MemoryEngine(repo, llm, embedder, extraction_mode=cfg.extraction_mode,
                           extraction_model=cfg.llm_extraction_model or None,
                           reconciliation_model=cfg.llm_reconciliation_model or None)
     if in_memory_checkpoints:
         checkpointer = None
+    elif cfg.hosted_database:
+        checkpointer = postgres_checkpointer(repo.pool)
     else:
         Path(cfg.checkpoint_db_path).parent.mkdir(parents=True, exist_ok=True)
         checkpointer = sqlite_checkpointer(cfg.checkpoint_db_path)

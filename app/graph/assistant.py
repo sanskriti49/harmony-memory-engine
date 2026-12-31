@@ -514,6 +514,14 @@ def sqlite_checkpointer(path: str):
     return SqliteSaver(conn)
 
 
+def postgres_checkpointer(pool):
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    saver = PostgresSaver(pool)
+    saver.setup()
+    return saver
+
+
 class Assistant:
     """Runs turns through the graph; owns thread ownership checks and locking."""
 
@@ -602,9 +610,9 @@ class Assistant:
             with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
                 ctx.scratch["usage"] = usage
                 if getattr(snap, "interrupts", None):
-                    out = self.graph.invoke(Command(resume={"message_id": msg["message_id"]}), cfg, context=ctx)
+                    out = self.graph.invoke(Command(resume={"message_id": msg["message_id"]}), cfg, context=ctx, durability="exit")
                 else:
-                    out = self.graph.invoke({"user_id": user_id, "thread_id": thread_id}, cfg, context=ctx)
+                    out = self.graph.invoke({"user_id": user_id, "thread_id": thread_id}, cfg, context=ctx, durability="exit")
             interrupts = out.get("__interrupt__") if isinstance(out, dict) else None
             if interrupts:
                 pres = self._present(user_id, {**interrupts[0].value, "_now": ctx.observed_at})

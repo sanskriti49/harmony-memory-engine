@@ -2,7 +2,7 @@
 
 A guest's browser sends a random key with each request, and someone signed in sends a cookie. Either one leads
 to a workspace, and user ids are rewritten here to include it before any route runs, so nobody can name anybody
-else's data. Guests' data goes when they do. Without accounts, the databases live in a temporary folder, so
+else's data. Guests' data goes a day after they do. Without accounts, the databases live in a temporary folder, so
 turning the demo on never touches real data.
 """
 
@@ -13,11 +13,13 @@ import json
 import logging
 import re
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
 from datetime import date, timedelta
+from functools import cache
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -38,6 +40,7 @@ COOKIE = "harmony_session"
 MAX_BODY = 256_000
 MAX_VISITORS = 300
 IDLE_S = 24 * 3600
+NOTE_EVERY_S = 3600  # how often a guest's last visit is written down, and old guests are looked for
 CHANGES_PER_MINUTE = 60
 CHATS_PER_MINUTE = 15
 KEYS_PER_MINUTE = 12
@@ -120,16 +123,25 @@ def erase_workspace(svc: Any, workspace: str) -> None:
 
 
 def erase_guests(svc: Any) -> None:
-    """Guests' data never outlives the server that was holding it. Accounts' workspaces stay."""
-    if svc.cfg.demo_mode:
-        kept = svc.accounts.workspaces() if svc.accounts else set()
-        _erase(svc, lambda user_id: user_id.startswith("demo-") and user_id.split("-")[1] not in kept)
+    """Erase guests who have been away for a day. Accounts' workspaces stay, and so do recent guests if the server restarted."""
+    if not svc.cfg.demo_mode:
+        return
+
+    @cache
+    def kept() -> set[str]:
+        """Read once the workspaces to check are known, so someone who arrives meanwhile is never missed."""
+        return svc.accounts.workspaces() | svc.accounts.recent_guests() if svc.accounts else set()
+
+    if svc.accounts:
+        svc.accounts.drop_old_guests(IDLE_S, MAX_VISITORS)
+    _erase(svc, lambda user_id: user_id.startswith("demo-") and user_id.split("-")[1] not in kept())
 
 
 class Visitor:
     def __init__(self, visitor_id: str = "") -> None:
         self.visitor_id = visitor_id
         self.last_seen = time.monotonic()
+        self.noted: Optional[float] = None
         self.changes: deque[float] = deque()
         self.chats: deque[float] = deque()
         self.keys: deque[float] = deque()
@@ -153,10 +165,27 @@ class DemoWorkspaces:
         self.visitors: OrderedDict[str, Visitor] = OrderedDict()
         self.today: deque[float] = deque()
         self.lock = threading.Lock()
+        self.swept = time.monotonic()  # the server looks for old guests as it starts
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        started = False
+
+        async def answer(message) -> None:
+            nonlocal started
+            started = True
+            await send(message)
+
+        try:
+            await self._serve(scope, receive, answer)
+        except sqlite3.Error:  # from the checks made here. The app answers for its own routes.
+            if started:
+                raise
+            log.warning("the database didn't answer")
+            await self._refuse(503, "Memory storage is temporarily unavailable. Try again in a moment.")(scope, receive, send)
+
+    async def _serve(self, scope, receive, send) -> None:
         path = scope["path"]
         if path in _OPEN or path.startswith("/assets/"):
             return await self.app(scope, receive, send)
@@ -214,6 +243,8 @@ class DemoWorkspaces:
 
         if expired:
             await run_in_threadpool(self._let_go, expired)
+        if state and not state["account"]:
+            await run_in_threadpool(self._note, visitor)
         sent = False
 
         async def replay():
@@ -272,6 +303,19 @@ class DemoWorkspaces:
                     return "The demo has reached its message limit for today. Please come back tomorrow."
         return ""
 
+    def _note(self, guest: Visitor) -> None:
+        """Remember a guest across restarts. Written before their request runs, so what they save always has an owner."""
+        now, svc = time.monotonic(), self.get_services()
+        if guest.noted is None or now - guest.noted > NOTE_EVERY_S:
+            svc.accounts.guest_seen(guest.visitor_id)
+            guest.noted = now
+        with self.lock:
+            due = now - self.swept > NOTE_EVERY_S
+            if due:
+                self.swept = now
+        if due:
+            erase_guests(svc)
+
     def _let_go(self, expired: list[Visitor]) -> None:
         svc = self.get_services()
         for old in expired:
@@ -280,3 +324,5 @@ class DemoWorkspaces:
                     disconnect(old.visitor_id)
             else:
                 erase_workspace(svc, old.visitor_id)
+                if svc.accounts:
+                    svc.accounts.forget_guest(old.visitor_id)

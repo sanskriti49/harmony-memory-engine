@@ -12,7 +12,7 @@ import pytest
 from app.llm.base import LLMUnavailableError
 from app.memory.contracts import MemoryCandidate, OperationType
 from app.storage.sqlite_repo import MemoryNotFoundError, StaleRevisionError, WriteRejectedError
-from tests.conftest import extraction, prop
+from tests.conftest import extraction, prop, sqlite_only
 
 T0 = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
 
@@ -409,6 +409,7 @@ def test_persistence_and_pending_clarification_survive_restart(make_services):
     s2.engine.shutdown()
 
 
+@sqlite_only
 def test_checkpoints_contain_no_message_or_memory_text(make_services, tmp_path):
     s = make_services(persistent_checkpoints=True)
     s.llm.add("extraction", extraction(prop(key="secretish", value="Lives at 12 Baker Street", evidence="12 Baker Street")))

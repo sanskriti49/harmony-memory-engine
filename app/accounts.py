@@ -33,12 +33,16 @@ _SCHEMA = [
         password TEXT NOT NULL,
         workspace TEXT NOT NULL UNIQUE,
         profiles TEXT NOT NULL DEFAULT '[]',
-        created_at REAL NOT NULL
+        created_at DOUBLE PRECISION NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY,
         account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
-        expires_at REAL NOT NULL
+        expires_at DOUBLE PRECISION NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS guests (
+        workspace TEXT PRIMARY KEY,
+        seen_at DOUBLE PRECISION NOT NULL
     )""",
 ]
 
@@ -181,6 +185,26 @@ class Accounts:
     def workspaces(self) -> set[str]:
         with self.repo._connect() as conn:
             return {row["workspace"] for row in conn.execute("SELECT workspace FROM accounts")}
+
+    # --- guests, who are remembered for a while even if the server restarts ---
+
+    def guest_seen(self, workspace: str) -> None:
+        with self.repo.transaction() as conn:
+            conn.execute("""INSERT INTO guests (workspace, seen_at) VALUES (?, ?)
+                            ON CONFLICT(workspace) DO UPDATE SET seen_at = excluded.seen_at""", (workspace, time.time()))
+
+    def forget_guest(self, workspace: str) -> None:
+        with self.repo.transaction() as conn:
+            conn.execute("DELETE FROM guests WHERE workspace = ?", (workspace,))
+
+    def recent_guests(self) -> set[str]:
+        with self.repo._connect() as conn:
+            return {row["workspace"] for row in conn.execute("SELECT workspace FROM guests")}
+
+    def drop_old_guests(self, away_s: float, limit: int) -> None:
+        with self.repo.transaction() as conn:
+            conn.execute("DELETE FROM guests WHERE seen_at < ?", (time.time() - away_s,))
+            conn.execute("DELETE FROM guests WHERE workspace NOT IN (SELECT workspace FROM guests ORDER BY seen_at DESC LIMIT ?)", (limit,))
 
     # --- looking after an account ---
 

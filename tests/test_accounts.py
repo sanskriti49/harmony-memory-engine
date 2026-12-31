@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +14,7 @@ from app.llm.local import LocalBrain
 from app.main import create_app
 from app.memory.embeddings import HashingEmbedder
 from app.service import build_services
+from tests.conftest import database_url
 
 SECRET = "correct horse battery"
 
@@ -25,7 +28,7 @@ def start(tmp_path):
         while running:
             running.pop().close()
         cfg = demo.demo_settings(Settings(_env_file=None, accounts=True, llm_provider="local", extraction_mode="sync",
-                                          database_url=f"sqlite:///{tmp_path / 'm.db'}", checkpoint_db_path=str(tmp_path / "c.db")))
+                                          database_url=database_url(tmp_path / 'm.db'), checkpoint_db_path=str(tmp_path / "c.db")))
         running.append(build_services(cfg, llm=LocalBrain(), embedder=HashingEmbedder()))
         return running[0]
 
@@ -82,7 +85,7 @@ def test_the_old_guest_key_no_longer_opens_a_claimed_workspace(svc):
     assert sign_up(old, "eve").status_code == 201 and values(old) == []
 
 
-def test_accounts_survive_a_restart_and_guests_do_not(start):
+def test_accounts_and_recent_guests_survive_a_restart(start):
     first = start()
     here, guest = browser(first), browser(first, "b")
     for person, name in ((here, "Sam"), (guest, "Guest")):
@@ -92,7 +95,51 @@ def test_accounts_survive_a_restart_and_guests_do_not(start):
     svc = start()
     with TestClient(create_app(svc), headers={"X-Harmony-Visitor": "c" * 32}, cookies={"harmony_session": cookie}) as again:
         assert values(again) == ["Name is Sam"]
-        assert values(browser(svc, "b")) == []
+        assert values(browser(svc, "b")) == ["Name is Guest"]
+
+
+def test_guests_who_stay_away_are_erased_when_the_server_starts(start, monkeypatch):
+    first = start()
+    browser(first, "b").put("/users/me/name", json={"name": "Guest"})
+    with first.repo.transaction() as conn:
+        conn.execute("UPDATE guests SET seen_at = seen_at - ?", (demo.IDLE_S + 1,))
+    svc = start()
+    demo.erase_guests(svc)
+    assert values(browser(svc, "b")) == []
+
+
+def test_guests_who_stay_away_are_erased_while_the_server_runs(svc, monkeypatch):
+    browser(svc, "b").put("/users/me/name", json={"name": "Guest"})
+    with svc.repo.transaction() as conn:
+        conn.execute("UPDATE guests SET seen_at = seen_at - ?", (demo.IDLE_S + 1,))
+    monkeypatch.setattr(demo, "NOTE_EVERY_S", -1)
+    values(browser(svc, "c"))
+    assert values(browser(svc, "b")) == []
+
+
+def test_a_database_that_is_down_is_explained(svc, monkeypatch):
+    here = browser(svc)
+    here.put("/users/me/name", json={"name": "Sam"})
+
+    def down():
+        raise sqlite3.OperationalError("gone")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(svc.repo, "_connect", down)
+        for answer in (here.get("/users/me/memories"), here.get("/session")):
+            assert answer.status_code == 503 and "Try again" in answer.json()["detail"]
+    assert values(here) == ["Name is Sam"]
+
+
+def test_only_the_latest_guests_are_kept_across_a_restart(start, monkeypatch):
+    first = start()
+    for letter in "bc":
+        browser(first, letter).put("/users/me/name", json={"name": "Guest"})
+    monkeypatch.setattr(demo, "MAX_VISITORS", 1)
+    svc = start()
+    demo.erase_guests(svc)
+    monkeypatch.setattr(demo, "MAX_VISITORS", 9)
+    assert values(browser(svc, "b")) == [] and values(browser(svc, "c")) == ["Name is Guest"]
 
 
 def test_idle_accounts_are_kept(svc, monkeypatch):
@@ -199,6 +246,6 @@ def test_servers_without_accounts_say_so(make_services):
 
 
 def test_accounts_turn_on_separate_workspaces_and_keep_the_database(tmp_path):
-    cfg = Settings(_env_file=None, accounts=True, database_url=f"sqlite:///{tmp_path / 'kept.db'}")
+    cfg = Settings(_env_file=None, accounts=True, database_url=database_url(tmp_path / 'kept.db'))
     assert cfg.demo_mode and demo.demo_settings(cfg).database_url == cfg.database_url
     assert demo.demo_settings(cfg).model_settings_access == "off"

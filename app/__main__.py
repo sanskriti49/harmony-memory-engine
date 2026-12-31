@@ -25,11 +25,14 @@ def _open_when_ready(url: str) -> None:
 
 def _reset_password(username: str) -> None:
     from app.accounts import AccountError, Accounts
-    from app.storage.sqlite_repo import SQLiteMemoryRepository
+    from app.storage.sqlite_repo import open_repository
+    repo = open_repository(settings)
     try:
-        Accounts(SQLiteMemoryRepository(settings.sqlite_path)).reset_password(username, getpass.getpass("New password: "))
+        Accounts(repo).reset_password(username, getpass.getpass("New password: "))
     except AccountError as exc:
         raise SystemExit(str(exc)) from None
+    finally:
+        repo.close()
     print("Password changed. They'll need to sign in again on every device.")
 
 

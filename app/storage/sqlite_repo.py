@@ -201,6 +201,9 @@ class SQLiteMemoryRepository:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
+    def close(self) -> None:
+        """Nothing stays open between calls."""
+
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(
@@ -501,22 +504,21 @@ class SQLiteMemoryRepository:
         current_iso = _to_iso_us(now or _utc_now())
         with self._connect() as conn:
             if include_expired:
-                rows = conn.execute(
-                    "SELECT * FROM memories WHERE user_id = ? AND sensitivity = 'normal' ORDER BY updated_at DESC;",
-                    (user_id,),
-                ).fetchall()
+                rows = self._memory_rows(
+                    conn, "WHERE user_id = ? AND sensitivity = 'normal' ORDER BY updated_at DESC", (user_id,))
             else:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM memories
-                    WHERE user_id = ? AND sensitivity = 'normal'
+                rows = self._memory_rows(
+                    conn,
+                    """WHERE user_id = ? AND sensitivity = 'normal'
                       AND (expires_at IS NULL OR expires_at > ?)
                       AND (source_observed_at IS NULL OR source_observed_at <= ?)
-                    ORDER BY updated_at DESC;
-                    """,
-                    (user_id, current_iso, current_iso),
-                ).fetchall()
+                    ORDER BY updated_at DESC""",
+                    (user_id, current_iso, current_iso))
         return [self._row_to_record(r) for r in rows]
+
+    def _memory_rows(self, conn: Any, which: str, params: tuple) -> list[Any]:
+        """One user's rows. `params` starts with the user id."""
+        return conn.execute(f"SELECT * FROM memories {which}", params).fetchall()
 
     def get_revision(self, user_id: str, memory_id: str) -> Optional[int]:
         with self._connect() as conn:
@@ -812,8 +814,10 @@ class SQLiteMemoryRepository:
                 INSERT INTO ingestion_checkpoints (user_id, conversation_id, last_message_index, do_not_store, updated_at)
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, conversation_id) DO UPDATE SET
-                    last_message_index = MAX(ingestion_checkpoints.last_message_index, excluded.last_message_index),
-                    do_not_store = MAX(ingestion_checkpoints.do_not_store, excluded.do_not_store),
+                    last_message_index = CASE WHEN excluded.last_message_index > ingestion_checkpoints.last_message_index
+                        THEN excluded.last_message_index ELSE ingestion_checkpoints.last_message_index END,
+                    do_not_store = CASE WHEN excluded.do_not_store > ingestion_checkpoints.do_not_store
+                        THEN excluded.do_not_store ELSE ingestion_checkpoints.do_not_store END,
                     updated_at = excluded.updated_at;
                 """,
                 (user_id, conversation_id, last_message_index, int(do_not_store), ts),
@@ -935,16 +939,13 @@ class SQLiteMemoryRepository:
                    AND status IN ('pending', 'running', 'failed')""",
                 (user_id, thread_id),
             )
-            ids = conn.execute(
-                """SELECT m.memory_id FROM memories m WHERE m.user_id = ?
-                   AND (m.source_conversation_id = ? OR EXISTS (
-                     SELECT 1 FROM json_each(m.metadata_json, '$.provenance') p
-                     JOIN messages msg ON msg.message_id = p.value
-                     WHERE msg.user_id = m.user_id AND msg.thread_id = ?
-                   ))""",
-                (user_id, thread_id, thread_id),
-            ).fetchall()
-            deleted = self._forget_memories_tx(conn, user_id, [row["memory_id"] for row in ids], at)
+            said_here = {row["message_id"] for row in conn.execute(
+                "SELECT message_id FROM messages WHERE user_id = ? AND thread_id = ?", (user_id, thread_id))}
+            ids = [row["memory_id"] for row in conn.execute(
+                "SELECT memory_id, source_conversation_id, metadata_json FROM memories WHERE user_id = ?", (user_id,)).fetchall()
+                if row["source_conversation_id"] == thread_id
+                or any(isinstance(s, str) and s in said_here for s in json.loads(row["metadata_json"] or "{}").get("provenance") or [])]
+            deleted = self._forget_memories_tx(conn, user_id, ids, at)
             conn.execute("DELETE FROM tasks WHERE user_id = ? AND source_thread_id = ?", (user_id, thread_id))
             if deleted:
                 self._retire_history_tx(conn, user_id, at, bulk=False)
@@ -1112,7 +1113,7 @@ class SQLiteMemoryRepository:
         ts = _to_iso(_utc_now())
         for mid in message_ids:
             conn.execute(
-                "INSERT OR IGNORE INTO suppressed_sources (user_id, message_id, created_at) VALUES (?, ?, ?);",
+                "INSERT INTO suppressed_sources (user_id, message_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING;",
                 (user_id, mid, ts),
             )
             conn.execute(
@@ -1135,18 +1136,19 @@ class SQLiteMemoryRepository:
     @staticmethod
     def _history_cutoff_tx(conn: sqlite3.Connection, user_id: str) -> str | None:
         row = conn.execute(
-            "SELECT MAX(forget_all_before, COALESCE(history_before, '')) AS cutoff "
-            "FROM user_watermarks WHERE user_id = ?", (user_id,),
+            "SELECT forget_all_before, history_before FROM user_watermarks WHERE user_id = ?", (user_id,),
         ).fetchone()
-        return row["cutoff"] if row else None
+        return max(row["forget_all_before"], row["history_before"] or "") if row else None
 
     def _retire_history_tx(self, conn: sqlite3.Connection, user_id: str, at: datetime, *, bulk: bool) -> None:
         ts = _to_iso_us(at)
         conn.execute(
             """INSERT INTO user_watermarks (user_id, forget_all_before, history_before)
                VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET
-               forget_all_before = MAX(user_watermarks.forget_all_before, excluded.forget_all_before),
-               history_before = MAX(COALESCE(user_watermarks.history_before, ''), excluded.history_before)""",
+               forget_all_before = CASE WHEN excluded.forget_all_before > user_watermarks.forget_all_before
+                   THEN excluded.forget_all_before ELSE user_watermarks.forget_all_before END,
+               history_before = CASE WHEN excluded.history_before > COALESCE(user_watermarks.history_before, '')
+                   THEN excluded.history_before ELSE user_watermarks.history_before END""",
             (user_id, ts if bulk else "", ts),
         )
 
@@ -1374,13 +1376,14 @@ class SQLiteMemoryRepository:
         job_id = str(uuid.uuid4())
         with self.transaction() as conn:
             cur = conn.execute(
-                """INSERT OR IGNORE INTO extraction_jobs
+                """INSERT INTO extraction_jobs
                    (job_id, user_id, thread_id, message_id, status, attempts, created_at, updated_at)
                    SELECT ?, m.user_id, m.thread_id, m.message_id, ?, ?, ?, ?
                    FROM messages m JOIN threads t ON t.thread_id = m.thread_id
                    WHERE m.user_id = ? AND m.thread_id = ? AND m.message_id = ?
                      AND m.role = 'user' AND m.no_store = 0 AND m.redacted = 0
-                     AND t.do_not_store = 0 AND t.guest = 0;""",
+                     AND t.do_not_store = 0 AND t.guest = 0
+                   ON CONFLICT DO NOTHING;""",
                 (job_id, "running" if running else "pending", int(running), ts, ts, user_id, thread_id, message_id),
             )
             return job_id if cur.rowcount == 1 else None
@@ -1388,7 +1391,7 @@ class SQLiteMemoryRepository:
     def next_pending_job_id(self) -> Optional[str]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT job_id FROM extraction_jobs WHERE status = 'pending' ORDER BY created_at, rowid LIMIT 1"
+                "SELECT job_id FROM extraction_jobs WHERE status = 'pending' ORDER BY created_at, job_id LIMIT 1"
             ).fetchone()
         return row["job_id"] if row else None
 
@@ -1433,7 +1436,9 @@ class SQLiteMemoryRepository:
     def save_trace(self, trace_id: str, user_id: str, thread_id: Optional[str], payload: dict[str, Any]) -> None:
         with self.transaction() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO traces (trace_id, user_id, thread_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?);",
+                """INSERT INTO traces (trace_id, user_id, thread_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(trace_id) DO UPDATE SET user_id = excluded.user_id, thread_id = excluded.thread_id,
+                       created_at = excluded.created_at, payload_json = excluded.payload_json;""",
                 (trace_id, user_id, thread_id, _to_iso(_utc_now()), json.dumps(payload)),
             )
 
@@ -1509,16 +1514,19 @@ class SQLiteMemoryRepository:
         Without its source message, anything still being learned is refused when it tries to save.
         """
         with self.transaction() as conn:
-            tables = [t["name"] for t in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-                      if any(c["name"] == "user_id" for c in conn.execute(f"PRAGMA table_info({t['name']})"))]
-            everyone = {row[0] for t in tables for row in conn.execute(f"SELECT DISTINCT user_id FROM {t}")}
+            tables = self._tables_with_users(conn)
+            everyone = {row["user_id"] for t in tables for row in conn.execute(f"SELECT DISTINCT user_id FROM {t}")}
             users = sorted(user_id for user_id in everyone if belongs(user_id))
-            threads = [row[0] for u in users for row in conn.execute("SELECT thread_id FROM threads WHERE user_id = ?", (u,))]
+            threads = [row["thread_id"] for u in users for row in conn.execute("SELECT thread_id FROM threads WHERE user_id = ?", (u,))]
             for table in tables:
                 conn.executemany(f"DELETE FROM {table} WHERE user_id = ?", [(u,) for u in users])
         for user_id in users:
             self._drop_transcript(user_id)
         return users, threads
+
+    def _tables_with_users(self, conn: Any) -> list[str]:
+        return [t["name"] for t in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+                if any(c["name"] == "user_id" for c in conn.execute(f"PRAGMA table_info({t['name']})"))]
 
     # --- preferences ---------------------------------------------------------
 
@@ -1530,7 +1538,9 @@ class SQLiteMemoryRepository:
     def save_preferences(self, user_id: str, values: dict[str, Any]) -> None:
         with self.transaction() as conn:
             if values:
-                conn.execute("INSERT OR REPLACE INTO user_preferences VALUES (?, ?)", (user_id, json.dumps(values)))
+                conn.execute("""INSERT INTO user_preferences (user_id, payload_json) VALUES (?, ?)
+                                ON CONFLICT(user_id) DO UPDATE SET payload_json = excluded.payload_json""",
+                             (user_id, json.dumps(values)))
             else:
                 conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
 
@@ -1598,10 +1608,18 @@ class SQLiteMemoryRepository:
 
     def dismiss_suggestion(self, user_id: str, fingerprint: str) -> None:
         with self.transaction() as conn:
-            conn.execute("INSERT OR IGNORE INTO dismissed_suggestions VALUES (?, ?, ?)",
+            conn.execute("INSERT INTO dismissed_suggestions (user_id, fingerprint, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                          (user_id, fingerprint, _to_iso(_utc_now())))
 
     def dismissed_suggestions(self, user_id: str) -> set[str]:
         with self._connect() as conn:
             rows = conn.execute("SELECT fingerprint FROM dismissed_suggestions WHERE user_id = ?", (user_id,)).fetchall()
         return {row["fingerprint"] for row in rows}
+
+
+def open_repository(cfg: Any) -> SQLiteMemoryRepository:
+    """A local SQLite file, or a hosted Postgres database when DATABASE_URL names one."""
+    if cfg.hosted_database:
+        from app.storage.postgres import PostgresMemoryRepository
+        return PostgresMemoryRepository(cfg.database_url)
+    return SQLiteMemoryRepository(cfg.sqlite_path)

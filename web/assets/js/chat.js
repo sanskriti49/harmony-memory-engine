@@ -127,7 +127,7 @@ function Composer({ app, chat, draft, setDraft, inputRef }) {
 function GuestNote({ app, fresh }) {
   const link = (label, run) => html`<button type="button" class="text-btn" onClick=${run}>${label}</button>`;
   const { model } = app;
-  return html`<div class="demo-note"><p>${app.sampled ? "You're looking around with made-up sample data. " : "You're a guest. "}${app.guest && "Other visitors can't see what you save here, and it's erased after a day away or when the server restarts. "}
+  return html`<div class="demo-note"><p>${app.sampled ? "You're looking around with made-up sample data. " : "You're a guest. "}${app.guest && "Other visitors can't see what you save here, and it's erased after a day away" + (app.accounts ? ". " : " or when the server restarts. ")}
       ${app.guest && model.generative && `Messages go to ${model.own_key ? "the provider you connected" : "an AI provider"}, so don't enter anything private.`}</p>
     <div class="row wrap">${app.guest && app.accounts && link("Create an account to keep it", () => app.openAccount("up"))}
       ${app.sampled ? link("Clear the sample data", app.clearSamples) : fresh && link("Look around with sample data", app.addSamples)}

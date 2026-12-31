@@ -9,6 +9,7 @@ import pytest
 from app.agent.dates import next_due, read_task
 from app.graph.assistant import SYSTEM_PROMPT
 from app.preferences import VIEWS, Preferences, load_preferences
+from tests.conftest import sqlite_only
 from tests.test_workspace import add, reply, say, values, web  # noqa: F401
 
 
@@ -132,6 +133,7 @@ def test_chats_can_be_named_pinned_searched_and_deleted(web):
     assert recipe["thread_id"] not in web.svc.repo._thread_labels
 
 
+@sqlite_only
 def test_chat_names_never_reach_the_disk(web):
     say(web, "hello there")
     thread = web.get("/users/u/threads").json()[0]["thread_id"]

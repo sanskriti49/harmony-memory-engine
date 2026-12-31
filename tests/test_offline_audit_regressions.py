@@ -26,7 +26,7 @@ from app.memory.engine import MAX_EXISTING_IN_PROMPT
 from app.memory.scope import scope_embedding_text, validate_applies_when
 from app.service import build_services
 from evaluation.live_generalization_eval import _scan_sqlite_text
-from tests.conftest import extraction, prop
+from tests.conftest import extraction, prop, sqlite_only
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
@@ -382,6 +382,7 @@ def test_stale_embedding_model_reembedded_in_propose_and_forgetting(make_service
         svc.close()
 
 
+@sqlite_only
 def test_trusted_uuid_exemption_scope_in_sqlite_scanner(make_services, tmp_path):
     svc = make_services(persistent_checkpoints=True)
     try:

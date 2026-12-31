@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import app, create_app
 from app.service import build_services
-from tests.conftest import extraction, prop
+from tests.conftest import database_url, extraction, prop
 
 
 def test_api_end_to_end(make_services):
@@ -85,7 +85,7 @@ def test_chat_reports_guest_and_history_changes(make_services):
 
 
 def test_default_mock_api_learns_across_threads(tmp_path):
-    cfg = Settings(database_url=f"sqlite:///{tmp_path / 'demo.db'}", embedding_model="hashing",
+    cfg = Settings(database_url=database_url(tmp_path / 'demo.db'), embedding_model="hashing",
                    llm_provider="mock", llm_allow_inference=False, extraction_mode="background")
     svc = build_services(cfg, in_memory_checkpoints=True)
     with TestClient(create_app(svc)) as client:

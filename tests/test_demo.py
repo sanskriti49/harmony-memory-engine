@@ -129,7 +129,7 @@ def test_departed_visitors_are_erased(site, monkeypatch):
     monkeypatch.setattr(demo, "MAX_VISITORS", 1)
     look_around(site, BOB)
     with site.svc.repo._connect() as conn:
-        left = {table: {row[0] for row in conn.execute(f"SELECT DISTINCT user_id FROM {table}")}
+        left = {table: {row["user_id"] for row in conn.execute(f"SELECT DISTINCT user_id FROM {table}")}
                 for table in ("memories", "tasks", "threads", "messages", "traces", "extraction_jobs")}
     assert len(left["memories"]) == len(left["tasks"]) == 1
     assert not any(left[table] for table in ("threads", "messages", "traces", "extraction_jobs"))

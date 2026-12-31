@@ -56,7 +56,7 @@ router = APIRouter()
 
 
 async def storage_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
-    return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable."})
+    return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable. Try again in a moment."})
 
 
 async def write_rejected(request: Request, exc: WriteRejectedError) -> JSONResponse:
@@ -277,6 +277,9 @@ def create_app(svc: Services | None = None) -> FastAPI:
         api.add_middleware(DemoWorkspaces, get_services=lambda: services_for(api), chats_per_day=cfg.demo_chats_per_day)
     api.add_middleware(SameSiteGuard, allowed_hosts=cfg.allowed_hosts)
     api.add_exception_handler(sqlite3.Error, storage_error)
+    if cfg.hosted_database:
+        import psycopg
+        api.add_exception_handler(psycopg.Error, storage_error)  # from the chat checkpoints
     api.add_exception_handler(WriteRejectedError, write_rejected)
     api.add_exception_handler(StaleRevisionError, write_conflict)
     api.add_exception_handler(DuplicateKeyError, write_conflict)
