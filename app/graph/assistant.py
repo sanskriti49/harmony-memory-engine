@@ -18,6 +18,7 @@ from langgraph.types import Command, interrupt
 from app.agent.loop import run_agent
 from app.agent.tools import ToolContext
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
+from app.llm.personal import acting_for
 from app.memory.engine import MemoryEngine, WriteReport
 from app.memory.forgetting import match_option_by_text, resolve
 from app.preferences import load_preferences
@@ -565,7 +566,7 @@ class Assistant:
         if thread_id is None:
             thread_id = self.new_thread(user_id)
         self.engine.ensure_thread(user_id, thread_id, now=observed_at)
-        with self.engine.user_lock(user_id):
+        with self.engine.user_lock(user_id), acting_for(user_id):
             repo = self.engine.repo
             observed_at = observed_at or datetime.now(timezone.utc)
             thread_guest, no_store = repo.thread_memory_state(user_id, thread_id)

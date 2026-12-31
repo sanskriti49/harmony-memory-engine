@@ -212,7 +212,7 @@ def test_a_saved_key_never_leaves_its_provider(web, monkeypatch):
         asked.append((url, kwargs["headers"]))
         raise __import__("httpx").ConnectError("offline")
 
-    monkeypatch.setattr("app.api.workspace.httpx.get", fake_get)
+    monkeypatch.setattr("app.llm.providers.httpx.get", fake_get)
     web.post("/settings/model/options", json={"provider": "openai", "base_url": "https://evil.invalid"})
     web.post("/settings/model/options", json={"provider": "openai_compatible", "base_url": "https://evil.invalid"})
     assert asked[0][0].startswith("https://api.openai.com/") and "environment-key" in asked[0][1]["Authorization"]

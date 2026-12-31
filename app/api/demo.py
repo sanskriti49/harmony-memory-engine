@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse
 
 from app.config import Settings
 from app.memory import manual
-from app.preferences import save_preferences
+from app.preferences import load_preferences, save_preferences
 
 log = logging.getLogger("harmony.demo")
 
@@ -36,9 +36,11 @@ MAX_VISITORS = 300
 IDLE_S = 24 * 3600
 CHANGES_PER_MINUTE = 60
 CHATS_PER_MINUTE = 15
+KEYS_PER_MINUTE = 12
 _KEY = re.compile(r"[A-Za-z0-9_-]{22,64}")
 _USER_PATH = re.compile(r"^/users/([^/]+)(/.*)?$")
-_OPEN = {"/", "/health", "/heading-font.css", "/settings/model"}
+_OPEN = {"/", "/health", "/heading-font.css"}
+_MODEL = ("/settings/model", "/settings/model/key")
 
 _MEMORIES = [
     ("Name is Maya", "fact", "identity.name", ""),
@@ -72,21 +74,29 @@ def remove_demo_data(cfg: Settings) -> None:
         shutil.rmtree(cfg.demo_folder, ignore_errors=True)
 
 
-def add_samples(svc: Any, user_id: str) -> None:
+def restore_samples(svc: Any, user_id: str) -> None:
+    """Put the sample data back for someone who cleared it, leaving their own tasks and shortcuts alone."""
+    add_samples(svc, user_id, tasks=not svc.repo.list_tasks(user_id), shortcuts=not load_preferences(svc.repo, user_id).shortcuts)
+
+
+def add_samples(svc: Any, user_id: str, *, tasks: bool = True, shortcuts: bool = True) -> None:
     for value, kind, key, applies_when in _MEMORIES:
         manual.add_memory(svc.engine, user_id, value, kind=kind, key=key, applies_when=applies_when)
-    for title, days, repeats in _TASKS:
+    for title, days, repeats in _TASKS if tasks else ():
         svc.repo.add_task(user_id, title, due_on=(date.today() + timedelta(days=days)).isoformat(), repeats=repeats)
-    save_preferences(svc.repo, user_id, {"shortcuts": _SHORTCUTS})
+    if shortcuts:
+        save_preferences(svc.repo, user_id, {"shortcuts": _SHORTCUTS})
 
 
 class Visitor:
-    def __init__(self) -> None:
+    def __init__(self, visitor_id: str = "") -> None:
+        self.visitor_id = visitor_id
         self.lock = threading.Lock()
         self.users: set[str] = set()
         self.last_seen = time.monotonic()
         self.changes: deque[float] = deque()
         self.chats: deque[float] = deque()
+        self.keys: deque[float] = deque()
 
 
 def _over(times: deque[float], limit: int, now: float, window: float = 60) -> bool:
@@ -113,16 +123,20 @@ class DemoWorkspaces:
         path = scope["path"]
         if path in _OPEN or path.startswith("/assets/"):
             return await self.app(scope, receive, send)
-        if not path.startswith(("/users/", "/threads/", "/chat")):
+        if not path.startswith(("/users/", "/threads/", "/chat")) and path not in _MODEL:
             return await self._refuse(404, "Not available in the demo.")(scope, receive, send)
         key = Headers(scope=scope).get(VISITOR_HEADER, "")
+        if path in _MODEL and (scope["method"] == "GET" or not _KEY.fullmatch(key)):
+            # Anyone may see which model answers. Changing it needs a visitor, which the route checks.
+            known = hashlib.sha256(key.encode()).hexdigest()[:24] if _KEY.fullmatch(key) else ""
+            return await self.app({**scope, "state": {**scope.get("state", {}), "visitor": known}}, receive, send)
         if not _KEY.fullmatch(key):
             return await self._refuse(400, "Open the demo in a browser to use it.")(scope, receive, send)
 
         visitor_id = hashlib.sha256(key.encode()).hexdigest()[:24]
         visitor, expired = self._visitor(visitor_id)
         changing = scope["method"] not in ("GET", "HEAD")
-        problem = self._limit(visitor, path) if changing else ""
+        problem = self._limit(visitor, path, visitor_id) if changing else ""
         if problem:
             return await self._refuse(429, problem)(scope, receive, send)
 
@@ -132,7 +146,7 @@ class DemoWorkspaces:
             used.add(name := f"demo-{visitor_id}-{user_id[:80]}")
             return name
 
-        scope = dict(scope)
+        scope = {**scope, "state": {**scope.get("state", {}), "visitor": visitor_id}}
         if match := _USER_PATH.match(path):
             scope["path"] = f"/users/{own(match[1])}{match[2] or ''}"
             scope["raw_path"] = quote(scope["path"]).encode()
@@ -184,7 +198,7 @@ class DemoWorkspaces:
         """This visitor, plus any whose data should now go because they left or there are too many."""
         now, expired = time.monotonic(), []
         with self.lock:
-            visitor = self.visitors.setdefault(visitor_id, Visitor())
+            visitor = self.visitors.setdefault(visitor_id, Visitor(visitor_id))
             visitor.last_seen = now
             self.visitors.move_to_end(visitor_id)
             while self.visitors:
@@ -194,21 +208,27 @@ class DemoWorkspaces:
                 expired.append(self.visitors.popitem(last=False)[1])
         return visitor, expired
 
-    def _limit(self, visitor: Visitor, path: str) -> str:
+    def _limit(self, visitor: Visitor, path: str, visitor_id: str = "") -> str:
         now = time.monotonic()
+        own_key = getattr(self.get_services().llm, "owned_by", lambda _: None)(visitor_id)
         with self.lock:
             if _over(visitor.changes, CHANGES_PER_MINUTE, now):
                 return "That's a lot of changes at once. Try again in a minute."
+            if path in _MODEL and _over(visitor.keys, KEYS_PER_MINUTE, now):
+                return "That's a lot of models at once. Try again in a minute."
             if path.startswith("/chat"):
                 if _over(visitor.chats, CHATS_PER_MINUTE, now):
                     return "That's a lot of messages at once. Try again in a minute."
-                if _over(self.today, self.chats_per_day, now, window=86400):
+                # Someone using their own key costs the demo nothing, so the shared daily limit skips them.
+                if not own_key and _over(self.today, self.chats_per_day, now, window=86400):
                     return "The demo has reached its message limit for today. Please come back tomorrow."
         return ""
 
     def _prepare(self, visitor: Visitor, used: set[str], expired: list[Visitor]) -> None:
         svc = self.get_services()
         for old in expired:
+            if disconnect := getattr(svc.llm, "disconnect", None):
+                disconnect(old.visitor_id)
             for user_id in old.users:
                 svc.engine.delete_all(user_id)
                 svc.repo.save_preferences(user_id, {})

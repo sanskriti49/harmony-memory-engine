@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { HomeView } from "./home.js";
 import { Brand } from "./logo.js";
 import { moveKind, swap } from "./motion.js";
+import { forgetKey, isRemembered, keepKey, looksLikeKey, savedKey } from "./key.js";
 import { ChatView, STEPS, TOOLS } from "./chat.js";
 import { MemoryView } from "./memory.js";
 import { TasksView } from "./tasks.js";
@@ -34,12 +35,12 @@ function App() {
   const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const [map, setMap] = useState(EMPTY_MAP), [tasks, setTasks] = useState([]), [threads, setThreads] = useState([]);
   const [tune, setTune] = useState(null), [tuning, setTuning] = useState(false);
-  const [model, setModel] = useState(null), [ready, setReady] = useState(false);
+  const [model, setModel] = useState(null), [ready, setReady] = useState(false), [models, setModels] = useState([]), [pastedKey, setPastedKey] = useState("");
   const [chat, setChat] = useState(() => newChat());
   const [selected, setSelected] = useState(null), [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState(null);
-  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), abort = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
+  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), checked = useRef(0), abort = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
   current.current = user.id;
   chatRef.current = chat;
   mapRef.current = map;
@@ -97,7 +98,28 @@ function App() {
     Promise.all([refresh(), load(id, api.prefs, setPrefsState).catch((e) => toast(e.message))])
       .then(() => { if (current.current === id) setReady(true); });
   }, [user.id]);
-  useEffect(() => { api.model().then(setModel).catch((e) => toast(e.message)); }, []);
+  const connectKey = async (body, remember) => {
+    const got = await api.useKey(body);
+    if (got.needs_provider) return got;
+    const { models: names, ms, ...now } = got, key = body.api_key || savedKey()?.key;
+    setModel(now); setModels(names);
+    checked.current = Date.now();
+    if (key) keepKey({ key, provider: got.provider, model: got.model }, remember);
+    return got;
+  };
+  /** The server forgets keys when it sleeps or restarts, so one kept in this browser is handed back when needed. */
+  const checkModel = async () => {
+    const mine = savedKey();
+    try {
+      const now = await api.model();
+      checked.current = Date.now();
+      setModel(now);
+      if (mine && now.can_use_key && !now.own_key && (now.demo || now.provider === "local")) {
+        await connectKey({ api_key: mine.key, provider: mine.provider, model: mine.model }, isRemembered());
+      }
+    } catch (e) { toast(mine ? `Your API key couldn't be reconnected. ${e.message}` : e.message); }
+  };
+  useEffect(() => { checkModel(); }, []);
 
   /** Run a change, refresh what it touched, and report the outcome. Resolves to the result, or null on failure. */
   const act = async (fn, done, what = "memory") => {
@@ -119,6 +141,7 @@ function App() {
   const send = async (text, label = text, into = chatRef.current) => {
     const { key, threadId, guest, busy, messages: before } = into;
     if (busy || sending.current === key) return;
+    if (looksLikeKey(text)) { setPastedKey(text.trim()); go("settings/model"); toast("That's an API key, so it wasn't sent as a message."); return; }
     sending.current = key;
     const mine = { id: nextId++, role: "user", text: label }, bot = nextId++;
     const begin = () => { sending.current = null; setChat((c) => ({ ...c, busy: true, messages: [...c.messages, mine, { id: bot, role: "bot", pending: true }] })); };
@@ -131,6 +154,8 @@ function App() {
     let answered = false;
     const stopper = abort.current = new AbortController();
     try {
+      if (savedKey() && Date.now() - checked.current > 5 * 60e3) await checkModel();
+      checked.current = Date.now();
       await api.chat({ user_id: user.id, thread_id: threadId, message: text, guest }, (e) => {
         if (e.type === "step" && STEPS[e.name]) patch({ status: STEPS[e.name] });
         else if (e.type === "tool") patch((m) => ({ status: TOOLS[e.name] || m.status, tools: [...(m.tools || []).filter((t) => !(t.name === e.name && t.status === "running")), { name: e.name, status: e.status }] }));
@@ -179,6 +204,10 @@ function App() {
   const app = {
     user, profiles, map, tasks, threads, tune, tuning, model, ready, chat, selected, draft, view, section, prefs, theme, dark, collapsed,
     commands: [...prefs.shortcuts.map((s) => ({ ...s, mine: true })), ...COMMANDS],
+    models, connectKey, pastedKey, setPastedKey,
+    dropKey: async () => { try { const now = await api.dropKey(); forgetKey(); setModels([]); setModel(now); toast("Your key has been removed"); } catch (e) { toast(e.message); } },
+    leaveKey: (now) => { forgetKey(); setModels([]); setModel(now); },
+    flipTheme: () => swap(() => setTheme(dark ? "light" : "dark"), "theme"),
     setPrefs, setTheme, toggleSidebar, openThread, openPalette: () => { setMenu(false); setPalette(true); },
     stop: () => abort.current?.abort(),
     resetPrefs: async () => { try { setPrefsState(await api.resetPrefs(user.id)); toast("Settings reset"); } catch (e) { toast(e.message); } },
@@ -202,6 +231,8 @@ function App() {
       ? act(() => api.editMemory(user.id, c.memory_id, { expected_revision: c.revision, value: c.previous }), "Changed back")
       : act(() => api.forget(user.id, c.memory_id), "Forgotten")),
     stopSaving: () => act(() => api.stopSaving(user.id, chat.threadId), "This chat is off the record", "all").then((ok) => ok && setChat((c) => ({ ...c, saving: false, messages: [{ id: nextId++, role: "notice", text: "This chat is off the record. What was said before has been forgotten." }] }))),
+    forgetMemories: () => act(() => api.forgetMemories(user.id), "All memories deleted", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
+    bringSamples: () => act(() => api.bringSamples(user.id), "Sample data is back", "all").then((ok) => { if (ok) load(user.id, api.prefs, setPrefsState).catch(() => {}); }),
     eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),
     switchUser: (name) => {
       const next = [name, ...profiles.filter((p) => userId(p) !== userId(name))].slice(0, 12);

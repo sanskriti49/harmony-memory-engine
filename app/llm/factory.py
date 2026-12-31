@@ -7,14 +7,10 @@ import os
 from app.config import Settings
 from app.llm.budget import RequestBudget
 from app.llm.openai_compat import OpenAICompatibleProvider
+from app.llm.providers import HOSTED
 
-DEFAULT_BASE_URLS = {
-    "groq": "https://api.groq.com/openai/v1",
-    "openai": "https://api.openai.com/v1",
-    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
-    "ollama": "http://127.0.0.1:11434/v1",
-}
-_KEY_ENV = {"groq": "GROQ_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
+DEFAULT_BASE_URLS = {**{name: p.base_url for name, p in HOSTED.items()}, "ollama": "http://127.0.0.1:11434/v1"}
+_KEY_ENV = {name: p.key_env for name, p in HOSTED.items()}
 
 
 def provider_key(cfg: Settings, provider: str) -> str:

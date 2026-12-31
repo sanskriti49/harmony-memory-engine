@@ -26,9 +26,10 @@ export function Palette({ app, onClose }) {
       { label: "New private chat", icon: "lock", hint: "Memory off", run: () => app.startChat(true) },
       ...app.commands.map((c) => ({ label: c.label, icon: c.mine ? "bolt" : "chat", hint: c.mine ? "Shortcut" : "", run: () => app.runPrompt(c.prompt) })),
       ...Object.entries(PAGES).map(([id, p]) => ({ label: p.label, icon: id, hint: p.about, run: () => app.go(id) })),
+      { label: "Use your own API key", icon: "chip", hint: "Any model", run: () => app.go("settings/model") },
       { label: "Home page", icon: "memory", hint: "What Harmony is", run: () => app.go("home") },
       { label: app.collapsed ? "Expand sidebar" : "Collapse sidebar", icon: "sidebar", hint: "Ctrl B", run: app.toggleSidebar },
-      { label: app.dark ? "Light theme" : "Dark theme", icon: app.dark ? "sun" : "moon", run: () => app.setTheme(app.dark ? "light" : "dark") },
+      { label: app.dark ? "Light theme" : "Dark theme", icon: app.dark ? "sun" : "moon", run: app.flipTheme },
       ...Object.entries(SECTIONS).map(([id, s]) => ({ label: s.label, icon: "settings", hint: "Settings", more: s.about, run: () => app.go(`settings/${id}`) })),
     ];
     const wanted = words(q), fits = (text) => { const t = text.toLowerCase(); return wanted.every((w) => t.includes(w)); };

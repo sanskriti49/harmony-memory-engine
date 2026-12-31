@@ -6,7 +6,7 @@ Harmony is a personal assistant that remembers. It learns lasting facts and pref
 
 ![Harmony's home page: the name drawn in twin lines, with a colourful ring as its letter o](docs/images/home.png)
 
-It runs on your own computer with no account or API key. Connect a language model (Gemini, Groq, OpenAI, Ollama or any OpenAI-style server) when you want open-ended writing.
+It runs on your own computer with no account or API key. Paste an API key (Gemini, Groq, OpenRouter, OpenAI, Anthropic and more), or connect Ollama or any OpenAI-style server, when you want open-ended writing.
 
 ## Run it
 
@@ -44,11 +44,12 @@ Try this:
 | | |
 |---|---|
 | **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
-| **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. |
+| **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. **Delete all** clears every memory and keeps your tasks and settings. |
 | **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday"), beside the dated memories coming up. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
 | **Home page** | Scroll to see how it works. The ring in the logo grows and shows each step. Click the logo to come back to it. |
-| **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. |
+| **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. The button beside the logo switches between light and dark. |
+| **Any model** | Paste an API key and Harmony works out whose it is, picks a model and connects. Switch between every model the key can use and see how fast each one answers. |
 
 ![The Memory screen previewing which memories a question about coffee would recall](docs/images/memory.png)
 
@@ -73,6 +74,8 @@ docker compose up -d
 
 Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
 
+Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
+
 ## Make it yours
 
 Everything in **Settings** is saved per profile:
@@ -85,7 +88,11 @@ Everything in **Settings** is saved per profile:
 
 ## Connect a language model
 
-Open **Settings**, choose a provider, enter a key and select **Connect**. The connection is tested before it is used. A key entered there stays in memory until Harmony restarts. To keep it, copy `.env.example` to `.env` and set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` and `LLM_ALLOW_INFERENCE=true`.
+Open **Settings > Language model** and paste an API key. Harmony recognises the provider from the key, lists its chat models, tests a quick, low-cost one and connects. It asks whose key it is when the format doesn't say (Mistral, DeepSeek), and never tries a key on more than one provider. Pick any other model from the list to test it and switch.
+
+Supported: Google Gemini, Groq, OpenRouter, OpenAI, Anthropic, Mistral, DeepSeek, xAI and Cerebras. When you run Harmony yourself, you can also use Ollama or any OpenAI-style server.
+
+The browser forgets the key when you close the tab, unless you turn on **Remember on this device**. To set one for the server instead, copy `.env.example` to `.env` and set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` and `LLM_ALLOW_INFERENCE=true`.
 
 With a provider connected, your messages and the relevant memories are sent to it. The built-in engine sends nothing anywhere, but it works from patterns: it learns, recalls, plans, converts and calculates, and says so when a question needs a real model.
 
@@ -122,11 +129,12 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `POST /users/{user_id}/tune-up`, `…/apply`, `…/{suggestion_id}/dismiss` — review memories and apply approved fixes
 - `GET`, `POST`, `PATCH`, `DELETE /users/{user_id}/tasks` — tasks
 - `GET` and `POST /settings/model`, `POST /settings/model/options` — see, change and list language models
+- `POST` and `DELETE /settings/model/key` — connect a model from an API key alone, or stop using it
 - `GET /threads/{id}/clarification` — fetch active disambiguation options (`1..n`, `all`, `none`)
 - `POST /threads/{id}/memory-opt-out` — disable saving and delete conversation-provenance memories
 - `GET /users/{user_id}/memories` — list active user memories (`key`, `value`, `kind`, `revision`, `expires_at`, `applies_when`)
 - `DELETE /users/{user_id}/memories/{memory_id}` — delete one memory and retire matching short-term/queued state
-- `DELETE /users/{user_id}/memories` — erase all memories, tasks, settings and checkpoints for a user
+- `DELETE /users/{user_id}/memories` — erase all memories, tasks, settings and checkpoints for a user; add `?everything=false` to keep tasks and settings
 - `GET /users/{user_id}/traces/{trace_id}` — inspect retrieval scores, revisions, rejections, and job status
 - `GET /users/{user_id}/jobs` — inspect SQLite extraction job status (`pending`, `running`, `done`, `failed`, `cancelled`)
 - `GET /config` and `POST /admin/flush` — inspect active provider config and wait for local queued extraction
@@ -140,7 +148,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **354 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **379 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

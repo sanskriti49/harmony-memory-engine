@@ -1,7 +1,7 @@
 import { html, useState, Icon, cx, dayLabel, daysFromToday, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
 import { Brand } from "./logo.js";
-import { modelName } from "./settings.js";
+import { modelName } from "./model.js";
 import { Button, Confirm, IconButton, Menu } from "./ui.js";
 
 export const PAGES = {
@@ -73,7 +73,8 @@ export function Sidebar({ app }) {
   const pages = prefs.nav_order.filter((id) => !prefs.nav_hidden.includes(id));
   const others = app.profiles.filter((p) => p !== app.user.name);
   return html`<nav class="sidebar" aria-label="Main" style=${{ "--side-width": `${width}px` }}>
-    <div class="side-head"><a class="brand" href="#home" title="Home page" aria-label="Home page"><${Brand} name=${prefs.assistant_name} /></a>
+    <div class="side-head"><a class="brand" href="#home" aria-label="Home page"><${Brand} name=${prefs.assistant_name} /></a>
+      <${IconButton} icon=${app.dark ? "sun" : "moon"} class="theme" label=${app.dark ? "Light theme" : "Dark theme"} onClick=${app.flipTheme} />
       <${IconButton} icon="sidebar" class="collapse" label=${collapsed ? "Expand sidebar (Ctrl B)" : "Collapse sidebar (Ctrl B)"} aria-expanded=${!collapsed} onClick=${app.toggleSidebar} /></div>
     <div class="side-actions"><${Button} kind="primary" icon="plus" class="new-chat" title="New chat" onClick=${app.startChat}><span class="side-label">New chat</span><//>
       <${IconButton} icon="search" label="Search and commands (Ctrl K)" onClick=${app.openPalette} /></div>
@@ -84,7 +85,6 @@ export function Sidebar({ app }) {
       ...others.slice(0, 5).map((name) => ({ label: `Switch to ${name}`, icon: "user", run: () => app.switchUser(name) })),
       { label: "Customise", icon: "tune", run: () => app.go("settings/assistant") },
       { label: "Language model", icon: "chip", run: () => app.go("settings/model") },
-      { label: app.dark ? "Light theme" : "Dark theme", icon: app.dark ? "sun" : "moon", run: () => app.setTheme(app.dark ? "light" : "dark") },
       { label: "All settings", icon: "settings", run: () => app.go("settings") },
     ]}><span class="avatar" aria-hidden="true">${app.user.name.slice(0, 1).toUpperCase()}</span><span class="side-label account-name">${app.user.name}<small>${modelName(app.model)}</small></span><//>
     ${!collapsed && html`<${Resizer} width=${width} setWidth=${setWidth} />`}

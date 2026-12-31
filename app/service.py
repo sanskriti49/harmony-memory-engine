@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -14,7 +15,9 @@ from app.config import Settings, settings as default_settings
 from app.graph.assistant import Assistant, sqlite_checkpointer
 from app.llm.base import LLMError
 from app.llm.fallback import FallbackLLM
-from app.llm.factory import build_llm, provider_key
+from app.llm.factory import DEFAULT_BASE_URLS, build_llm, provider_key
+from app.llm.personal import PersonalLLM
+from app.llm.providers import HOSTED, ListingError, chat_models, describe_providers, detect_provider, first_choices, list_models
 from app.memory.embeddings import HashingEmbedder, build_embedder
 from app.memory.engine import MemoryEngine
 from app.storage.sqlite_repo import SQLiteMemoryRepository
@@ -41,17 +44,74 @@ class Services:
                 return key
         return "" if base_url else provider_key(self.cfg, provider)
 
-    def describe_model(self) -> dict[str, Any]:
-        cfg = self.cfg
+    def _visitor_model(self, visitor: str) -> Optional[tuple[Any, Settings]]:
+        return self.llm.owned_by(visitor) if visitor and isinstance(self.llm, PersonalLLM) else None
+
+    def describe_model(self, visitor: str = "") -> dict[str, Any]:
+        own = self._visitor_model(visitor)
+        llm, cfg = own or (self.llm, self.cfg)
         return {"provider": cfg.llm_provider, "model": cfg.llm_response_model or cfg.llm_model, "base_url": cfg.llm_base_url,
-                "generative": bool(getattr(self.llm, "generative", False)),
+                "generative": bool(getattr(llm, "generative", False)), "own_key": own is not None,
+                "can_use_key": cfg.demo_mode or cfg.model_settings_access != "off", "providers": describe_providers(),
                 "semantic_search": not isinstance(self.engine.embedder, HashingEmbedder),
                 "can_change": cfg.model_settings_access != "off", "demo": cfg.demo_mode}
 
     def connect_model(self, provider: str, model: str = "", api_key: str = "", base_url: str = "") -> None:
         """Test a model, then use it for replies, extraction and reconciliation."""
-        key = api_key or self.saved_key(provider, base_url)
-        if provider in ("gemini", "groq", "openai") and not key:
+        self._use(*self._tested(provider, model, api_key or self.saved_key(provider, base_url), base_url))
+
+    def connect_key(self, api_key: str = "", provider: str = "", model: str = "", visitor: str = "") -> dict[str, Any]:
+        """Do the rest from an API key alone: whose it is, what it offers, and which model answers.
+
+        With `visitor`, the key serves only that visitor. Without, it becomes this server's model.
+        """
+        own = self._visitor_model(visitor)
+        if not api_key:
+            saved = own[1] if own else None if visitor else self.cfg
+            if saved is not None and saved.llm_provider in HOSTED:
+                provider = provider or saved.llm_provider
+                if provider == saved.llm_provider:
+                    api_key = saved.llm_api_key.get_secret_value() or ("" if visitor else provider_key(saved, provider))
+        if not api_key:
+            raise ModelSettingsError("Paste an API key first.")
+        provider = provider or detect_provider(api_key)
+        if not provider:
+            return {"needs_provider": True}
+        try:
+            models = chat_models(list_models(DEFAULT_BASE_URLS[provider], api_key, provider))
+        except ListingError as exc:
+            name = HOSTED[provider].name
+            raise ModelSettingsError({"key": f"{name} didn't accept that key. Check that you copied all of it.",
+                                      "offline": f"Couldn't reach {name}. Try again in a moment."}.get(
+                                          str(exc), f"{name} couldn't list its models just now. Try again in a moment.")) from None
+        if not models:
+            raise ModelSettingsError("That key doesn't give access to any chat models.")
+        problem, started = None, time.monotonic()
+        for choice in [model] if model else first_choices(provider, models):
+            if problem and time.monotonic() - started > 25:
+                break
+            asked = time.monotonic()
+            try:
+                cfg, llm = self._tested(provider, choice, api_key, "", quick=True)
+            except ModelSettingsError as exc:
+                problem = problem or exc
+                continue
+            took = round((time.monotonic() - asked) * 1000)
+            if visitor:
+                self.llm.connect(visitor, llm, cfg)
+            else:
+                self._use(cfg, llm)
+            return {**self.describe_model(visitor), "models": models, "ms": took}
+        raise problem
+
+    def disconnect_key(self, visitor: str = "") -> None:
+        if visitor:
+            self.llm.disconnect(visitor)
+        else:
+            self._use(*self._tested("local", "", "", ""))
+
+    def _tested(self, provider: str, model: str, key: str, base_url: str, quick: bool = False) -> tuple[Settings, Any]:
+        if provider in HOSTED and not key:
             raise ModelSettingsError("Enter an API key for this provider.")
         if provider == "openai_compatible" and not base_url.startswith(("http://", "https://")):
             raise ModelSettingsError("Enter the server address, starting with http:// or https://.")
@@ -66,12 +126,18 @@ class Services:
         try:
             llm = build_llm(cfg)
             if provider != "local":
+                retries = llm.max_retries
+                llm.max_retries = 0 if quick else retries
                 llm.complete([{"role": "user", "content": "Reply with the single word: ready"}],
                              purpose="connection_test", max_tokens=200)
+                llm.max_retries = retries
         except LLMError as exc:
             raise ModelSettingsError(_connection_problem(str(exc))) from None
         except ValueError as exc:
             raise ModelSettingsError(str(exc)) from None
+        return cfg, llm
+
+    def _use(self, cfg: Settings, llm: Any) -> None:
         self.cfg, self.llm = cfg, llm
         self.engine.llm = self.assistant.llm = llm
         self.engine.extraction_model = self.engine.reconciliation_model = self.assistant.response_model = None
@@ -87,8 +153,11 @@ class Services:
 
 
 def _connection_problem(error: str) -> str:
-    if "http_401" in error or "http_403" in error or "API key" in error or "API_KEY" in error:
-        return "The provider didn't accept that key."
+    said = error.lower()
+    if "http_402" in said or any(word in said for word in ("insufficient_quota", "insufficient balance", "credit balance", "billing details")):
+        return "The key works, but the account has no credit left. Add some with the provider, or pick a free model."
+    if "http_401" in said or "http_403" in said or "api key" in said or "api_key" in said:
+        return "The provider didn't accept that key for this model."
     if "http_404" in error:
         return "The provider doesn't have a model with that name."
     if "http_429" in error:
@@ -138,6 +207,8 @@ def build_services(cfg: Optional[Settings] = None, *, llm=None, embedder=None,
     cfg = cfg or default_settings
     if llm is None:
         llm, cfg = _demo_llm(cfg) if cfg.demo_mode else (build_llm(cfg, budget=budget), cfg)
+        if cfg.demo_mode:
+            llm = PersonalLLM(llm)
     repo = SQLiteMemoryRepository(cfg.sqlite_path)
     embedder = embedder or _embedder(cfg.embedding_model, embedding_fallback)
     engine = MemoryEngine(repo, llm, embedder, extraction_mode=cfg.extraction_mode,

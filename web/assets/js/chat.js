@@ -134,7 +134,7 @@ function Welcome({ app, setDraft, focus }) {
     <h1>${fresh ? "Tell me something worth remembering." : name ? `Good to see you, ${name}.` : "Good to see you."}</h1>
     <p>${fresh ? "I learn as you talk and use it in every later chat. You can see, change or erase all of it."
       : `I have ${plural(memories.length, "memory", "memories")} to draw on. Ask me anything, or pick up from here.`}</p>
-    ${app.model?.demo && html`<p class="demo-note">This is a live demo with sample data. Other visitors can't see your copy, and it's erased after a day away. ${app.model.generative && html`Messages go to an AI provider, so don't enter anything private. `}${!fresh && html`<button type="button" class="text-btn" onClick=${app.eraseAll}>Start with an empty one</button>`}</p>`}
+    ${app.model?.demo && html`<p class="demo-note">This is a live demo with sample data. Other visitors can't see your copy, and it's erased after a day away. ${app.model.generative && html`Messages go to ${app.model.own_key ? "the provider you connected" : "an AI provider"}, so don't enter anything private. `}${!fresh && html`<button type="button" class="text-btn" onClick=${app.eraseAll}>Start with an empty one</button>`}${!app.model.own_key && html` <button type="button" class="text-btn" onClick=${() => app.go("settings/model")}>Use your own API key</button>`}</p>`}
     <div class="starters">
       ${!fresh && html`<button type="button" onClick=${() => app.send("Plan my day")}>Plan my day</button>
         <button type="button" onClick=${() => app.send("What do you remember about me?")}>What do you remember about me?</button>
@@ -188,7 +188,7 @@ export function ChatView({ app }) {
       <div class=${cx("chat-scroll", !count && "is-empty")}>
         ${count ? html`<div class="messages" aria-live="polite">
             ${chat.messages.map((m, i) => html`<${Message} key=${m.id} m=${m} app=${app} last=${i === count - 1} onPick=${(answer, label) => app.send(answer, label)} />`)}
-            <div ref=${end} class="end"></div>
+            <div ref=${end} class="chat-end"></div>
           </div>` : app.ready && html`<${Welcome} app=${app} setDraft=${setDraft} focus=${focus} />`}
       </div>
       ${composer}

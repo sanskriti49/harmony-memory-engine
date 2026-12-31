@@ -17,6 +17,7 @@ from typing import Optional
 import numpy as np
 
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
+from app.llm.personal import acting_for
 from app.memory.contracts import MemoryRecord, OperationType, RetrievalResult
 from app.memory.embeddings import Embedder, valid_content_vectors
 from app.memory.extraction import Proposal, extract, is_passing_request
@@ -312,7 +313,7 @@ class MemoryEngine:
             return None
         job = self.repo.get_job(job_id)
         assert job is not None
-        with self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
+        with acting_for(job["user_id"]), self.llm.usage.capture() if self.llm is not None else nullcontext({}) as usage:
             report = self.process_messages(job["user_id"], job["thread_id"], [job["message_id"]], now=now)
         report.usage = usage
         status = "failed" if report.error else "done"
@@ -401,6 +402,12 @@ class MemoryEngine:
                         requested_at: Optional[datetime] = None) -> list[str]:
         with self.user_lock(user_id):
             return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow())
+
+    def delete_every_memory(self, user_id: str) -> int:
+        """Forget all memories, and the chat text they came from, but keep tasks and settings."""
+        with self.user_lock(user_id):
+            self.reviews.clear(user_id)
+            return len(self.delete_memories(user_id, [m.memory_id for m in self.repo.list_memories(user_id, include_expired=True)]))
 
     def delete_all(self, user_id: str, requested_at: Optional[datetime] = None) -> int:
         with self.user_lock(user_id):

@@ -36,6 +36,8 @@ const e = encodeURIComponent;
 
 export const api = {
   model: () => request("GET", "/settings/model"),
+  useKey: (body) => request("POST", "/settings/model/key", body),
+  dropKey: () => request("DELETE", "/settings/model/key"),
   modelOptions: (body) => request("POST", "/settings/model/options", body),
   connectModel: (body) => request("POST", "/settings/model", body),
   map: (user) => request("GET", `${u(user)}/memory-map`),
@@ -43,6 +45,8 @@ export const api = {
   addMemory: (user, body) => request("POST", `${u(user)}/memories`, body),
   editMemory: (user, id, body) => request("PATCH", `${u(user)}/memories/${e(id)}`, body),
   forget: (user, id) => request("DELETE", `${u(user)}/memories/${e(id)}`),
+  forgetMemories: (user) => request("DELETE", `${u(user)}/memories?everything=false`),
+  bringSamples: (user) => request("POST", `${u(user)}/samples`),
   forgetAll: (user) => request("DELETE", `${u(user)}/memories`),
   history: (user, id) => request("GET", `${u(user)}/memories/${e(id)}/history`),
   passport: (user) => request("GET", `${u(user)}/passport`),

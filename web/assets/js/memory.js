@@ -105,7 +105,7 @@ export function MemoryView({ app }) {
   const [recall, setRecall] = useState(null);
   const [kind, setKind] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [passport, setPassport] = useState(false);
+  const [passport, setPassport] = useState(false), [clearing, setClearing] = useState(false);
   const selected = memories.find((m) => m.memory_id === app.selected);
   const select = app.setSelected;
 
@@ -131,13 +131,14 @@ export function MemoryView({ app }) {
     return html`<div class="page"><header class="page-head"><h1>Memory</h1></header>
       <div class="memory-empty"><${Ring} memories=${[]} caption=${html`<strong>Nothing yet</strong>`} />
         <div><h2>Your memory starts empty.</h2><p>Chat about yourself and what matters appears here, or add something directly.</p>
-          <div class="row wrap"><${Button} kind="primary" onClick=${() => app.go("chat")}>Start chatting<//><${Button} kind="outline" onClick=${() => setAdding(true)}>Add a memory<//><${Button} onClick=${() => setPassport(true)}>Restore a backup<//></div></div></div>
+          <div class="row wrap"><${Button} kind="primary" onClick=${() => app.go("chat")}>Start chatting<//><${Button} kind="outline" onClick=${() => setAdding(true)}>Add a memory<//><${Button} onClick=${() => setPassport(true)}>Restore a backup<//>
+            ${app.model?.demo && html`<${Button} onClick=${app.bringSamples}>Bring back the sample data<//>`}</div></div></div>
       ${adding && html`<${AddDialog} app=${app} onClose=${() => setAdding(false)} />`}${passport && html`<${Passport} app=${app} onClose=${() => setPassport(false)} />`}
     </div>`;
   }
   return html`<div class="page">
     <header class="page-head"><h1>Memory</h1>
-      <div class="row"><${Button} kind="outline" icon="download" onClick=${() => setPassport(true)}>Share or back up<//><${Button} kind="primary" icon="plus" onClick=${() => setAdding(true)}>Add<//></div></header>
+      <div class="row wrap"><${Button} icon="trash" class="is-danger" onClick=${() => setClearing(true)}>Delete all<//><${Button} kind="outline" icon="download" onClick=${() => setPassport(true)}>Share or back up<//><${Button} kind="primary" icon="plus" onClick=${() => setAdding(true)}>Add<//></div></header>
     <div class="memory">
       <div class="memory-map">
         <${Ring} memories=${memories} links=${links} lit=${lit} selected=${selected?.memory_id} onSelect=${select}
@@ -164,6 +165,8 @@ export function MemoryView({ app }) {
     </div>
     ${adding && html`<${AddDialog} app=${app} onClose=${() => setAdding(false)} />`}
     ${passport && html`<${Passport} app=${app} onClose=${() => setPassport(false)} />`}
+    ${clearing && html`<${Confirm} title="Delete all memories?" action="Delete all" body=${`This permanently deletes ${memories.length === 1 ? "your 1 memory" : `all ${memories.length} memories`}. Past chat messages are cleared too, so nothing can find its way back. Your tasks and settings stay.`}
+      onConfirm=${app.forgetMemories} onClose=${() => setClearing(false)} />`}
   </div>`;
 }
 

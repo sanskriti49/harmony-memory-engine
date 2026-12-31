@@ -11,7 +11,7 @@ import httpx
 from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage, ToolTurn
 from app.llm.budget import RequestBudget
 
-_KEY_SECRET_RX = re.compile(r"(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{8,}|sk-[0-9A-Za-z_-]{8,}|Bearer\s+\S+)")
+_KEY_SECRET_RX = re.compile(r"(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{8,}|sk-[0-9A-Za-z_-]{8,}|xai-\w{8,}|csk-\w{8,}|AQ\.[0-9A-Za-z_.-]{8,}|Bearer\s+\S+)")
 
 
 def _extract_error_obj(resp: httpx.Response) -> dict | None:
@@ -48,6 +48,15 @@ def _sanitize_error_detail(resp: httpx.Response, err_obj: dict | None) -> str:
     return cleaned[:160]
 
 
+def _ran_out_thinking(response: httpx.Response) -> bool:
+    """The whole allowance went on hidden reasoning, leaving no answer."""
+    try:
+        choice = response.json()["choices"][0]
+        return choice.get("finish_reason") == "length" and not (choice["message"].get("content") or "").strip()
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return False
+
+
 def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
     """Validate tool calls but keep provider extras, which some APIs require echoed back."""
     if not raw:
@@ -58,6 +67,11 @@ def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
     ):
         raise ValueError("malformed tool calls")
     return raw
+
+
+_REFUSED = re.compile(r"unsupported|not support|unknown|unrecogni[sz]ed|not allowed|not permitted|deprecated|extra inputs|only accepts|only the default|must be|should be|may only|omit")
+_REASONS = re.compile(r"(?:gpt-(?:[5-9]|\d\d)|o\d)(?!.*chat)")
+_ROOMY = 6  # models that think first need space for it on top of the answer
 
 
 class OpenAICompatibleProvider:
@@ -81,12 +95,15 @@ class OpenAICompatibleProvider:
             raise ValueError("LLM model must be configured (LLM_MODEL).")
         self.name = name
         self.model = model
+        self._key = api_key
         self.max_retries = max_retries
         self.max_retry_wait_s = max_retry_wait_s
         self.validation_retries = validation_retries
         self.budget = budget
         self.supports_json_schema = name == "gemini"
         self.usage = LLMUsage()
+        self._dropped: dict[str, set[str]] = {}  # settings each model has refused
+        self._roomy: set[str] = set()
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
@@ -122,6 +139,48 @@ class OpenAICompatibleProvider:
         return self._chat(messages, purpose=purpose, max_tokens=max_tokens, temperature=temperature,
                           model=model, tools=tools)
 
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        """Send a request, adjusting it when the model refuses a setting. Budgeted runs are sent exactly as planned."""
+        if self.budget is not None:
+            return self._client.post("/chat/completions", json=body)
+        model, dropped = body["model"], self._dropped.setdefault(body["model"], set())
+        for name in dropped:
+            self._drop(body, name)
+        if model in self._roomy:
+            self._make_room(body)
+        response = self._client.post("/chat/completions", json=body)
+        for _ in range(4):
+            if response.status_code in (400, 422) and (name := self._refused_setting(body, response)):
+                dropped.add(name)
+                self._drop(body, name)
+            elif response.status_code == 200 and model not in self._roomy and _ran_out_thinking(response):
+                self._roomy.add(model)
+                self._make_room(body)
+            else:
+                break
+            response = self._client.post("/chat/completions", json=body)
+        return response
+
+    @staticmethod
+    def _refused_setting(body: dict[str, Any], response: httpx.Response) -> str:
+        said = response.text[:4000].lower()
+        if not _REFUSED.search(said):
+            return ""
+        return next((name for name in ("reasoning_effort", "temperature", "max_completion_tokens", "max_tokens", "response_format")
+                     if name in body and re.search(rf"\b{name}\b", said)), "")
+
+    @staticmethod
+    def _drop(body: dict[str, Any], name: str) -> None:
+        value = body.pop(name, None)
+        if value is not None and name.startswith("max_"):
+            body["max_tokens" if name == "max_completion_tokens" else "max_completion_tokens"] = value
+
+    @staticmethod
+    def _make_room(body: dict[str, Any]) -> None:
+        for name in ("max_tokens", "max_completion_tokens"):
+            if name in body:
+                body[name] = min(8000, body[name] * _ROOMY)
+
     def _chat(
         self,
         messages: list[dict[str, Any]],
@@ -139,7 +198,7 @@ class OpenAICompatibleProvider:
             "messages": messages,
             "temperature": temperature,
         }
-        cap_name = "max_completion_tokens" if self.name in ("groq", "openai") else "max_tokens"
+        cap_name = "max_completion_tokens" if self.name in ("groq", "openai", "xai", "cerebras") else "max_tokens"
         body[cap_name] = max_tokens
         if tools:
             body["tools"] = tools
@@ -161,6 +220,12 @@ class OpenAICompatibleProvider:
                 body["reasoning_effort"] = "minimal" if "flash-lite" in model_l else "low"
             elif model_l.startswith("gemini-2.5"):
                 body["reasoning_effort"] = "none"
+        if self.name == "openai" and self.budget is None and _REASONS.match(model_l):
+            body["reasoning_effort"] = "low"
+        if self.name == "anthropic":  # takes neither a low temperature nor plain JSON mode; the prompt asks for JSON
+            body.pop("temperature", None)
+            if response_schema is None:
+                body.pop("response_format", None)
         error = "provider_unavailable"
         error_detail = ""
         for attempt in range(self.max_retries + 1):
@@ -173,7 +238,7 @@ class OpenAICompatibleProvider:
             t0 = time.perf_counter()
             settled = False
             try:
-                resp = self._client.post("/chat/completions", json=body)
+                resp = self._post(body)
             except httpx.TimeoutException:
                 error = "timeout"
                 if reserved is not None:
@@ -241,6 +306,8 @@ class OpenAICompatibleProvider:
                 error = f"http_{resp.status_code}"
                 err_obj = _extract_error_obj(resp)
                 error_detail = _sanitize_error_detail(resp, err_obj)
+                if self._key:
+                    error_detail = error_detail.replace(self._key, "[REDACTED]")
                 if reserved is not None:
                     self.budget.mark_failed(reserved, error)
                 if resp.status_code in (400, 422) and json_mode:

@@ -1,17 +1,8 @@
 import { html, useEffect, useState, KINDS, Icon, cx, plural } from "./lib.js";
 import { api } from "./api.js";
 import { Button, Confirm, Dot, IconButton } from "./ui.js";
+import { ModelSettings } from "./model.js";
 import { PAGES } from "./sidebar.js";
-
-const PROVIDERS = {
-  local: { name: "Built-in", hint: "Private and instant, with no account. Learns, recalls, plans and calculates, but can't write open-ended answers." },
-  gemini: { name: "Google Gemini", key: true, placeholder: "gemini-3.1-flash-lite" },
-  groq: { name: "Groq", key: true, placeholder: "openai/gpt-oss-20b" },
-  openai: { name: "OpenAI", key: true, placeholder: "Model name" },
-  ollama: { name: "Ollama", hint: "Runs on this computer. Start Ollama and download a model first.", placeholder: "qwen3:4b" },
-  openai_compatible: { name: "Other server", key: true, url: true, hint: "Any server that offers an OpenAI-style API.", placeholder: "Model name" },
-};
-export const modelName = (m) => !m ? "" : m.provider === "local" ? "Built-in engine" : m.provider === "mock" ? "Scripted demo" : m.model || PROVIDERS[m.provider]?.name;
 
 const Choice = ({ label, value, options, onPick }) => html`<div class="choices" role="radiogroup" aria-label=${label}>${options.map(([id, name, extra]) => html`<button type="button" key=${id} role="radio" aria-checked=${value === id} class=${cx(value === id && "is-on")} onClick=${() => onPick(id)}>${extra}${name}</button>`)}</div>`;
 
@@ -110,39 +101,6 @@ function Shortcuts({ app }) {
     ${unused.length > 0 && list.length < 24 && html`<div class="form"><h3>Ideas to start with</h3><ul class="shortcut-list">${unused.map((idea) => html`<li key=${idea.label}><span class="switch-text">${idea.label}<small>${idea.prompt}</small></span><${Button} kind="outline" onClick=${() => app.setPrefs({ shortcuts: [...list, idea] }, "Added")}>Add<//></li>`)}</ul></div>`}`;
 }
 
-function Model({ app }) {
-  const current = app.model;
-  const [provider, setProvider] = useState(PROVIDERS[current.provider] ? current.provider : "local");
-  const [key, setKey] = useState(""), [url, setUrl] = useState(current.base_url || "");
-  const [model, setModel] = useState(current.provider === provider ? current.model : "");
-  const [options, setOptions] = useState([]), [busy, setBusy] = useState(""), [error, setError] = useState("");
-  if (!current.can_change) return html`<p class="muted">${current.demo ? "The model can't be changed in the demo. Run Harmony yourself to connect Gemini, Groq, OpenAI, Ollama or another provider." : "The language model is set by whoever runs this server."}</p>`;
-  const p = PROVIDERS[provider];
-  const body = () => ({ provider, model: model.trim(), api_key: key.trim(), base_url: p.url ? url.trim() : "" });
-  const pick = (id) => { setProvider(id); setOptions([]); setError(""); setKey(""); setModel(current.provider === id ? current.model : ""); };
-  const attempt = async (name, fn) => { setBusy(name); setError(""); try { await fn(); } catch (e) { setError(e.message); } setBusy(""); };
-  const list = () => attempt("list", async () => {
-    const { models } = await api.modelOptions(body());
-    setOptions(models);
-    if (!models.length) setError("That provider has no models available.");
-    else if (!models.includes(model)) setModel(models.find((m) => m === p.placeholder) || "");
-  });
-  const connect = (e) => { e.preventDefault(); attempt("connect", async () => { app.setModel(await api.connectModel(body())); setKey(""); app.toast(provider === "local" ? "Using the built-in engine" : "Connected"); }); };
-  const active = current.provider === provider;
-  return html`<form class="form" onSubmit=${connect}>
-    <div class="choices" role="radiogroup" aria-label="Language model provider">${Object.entries(PROVIDERS).map(([id, x]) => html`<button type="button" key=${id} role="radio" aria-checked=${provider === id} class=${cx(provider === id && "is-on")} onClick=${() => pick(id)}>${x.name}${current.provider === id ? html`<small>In use</small>` : null}</button>`)}</div>
-    ${p.hint && html`<p class="muted">${p.hint}</p>`}
-    ${p.url && html`<label>Server address<input id="model-url" type="url" required value=${url} placeholder="https://example.com/v1" onInput=${(e) => setUrl(e.target.value)} /></label>`}
-    ${p.key && html`<label>API key<input id="model-key" type="password" autocomplete="off" value=${key} placeholder=${active ? "Saved for this session" : ""} onInput=${(e) => setKey(e.target.value)} /><small>Kept in memory until Harmony restarts, never written to disk. To keep it, set it in the .env file. Your messages and relevant memories are sent to this provider.</small></label>`}
-    ${provider !== "local" && html`<div class="form-model"><label>Model${options.length ? html`<select id="model-name" required value=${model} onChange=${(e) => setModel(e.target.value)}><option value="" disabled>Choose a model</option>${options.map((o) => html`<option value=${o}>${o}</option>`)}</select>`
-        : html`<input id="model-name" required value=${model} placeholder=${p.placeholder} onInput=${(e) => setModel(e.target.value)} />`}</label>
-      <${Button} kind="outline" disabled=${!!busy} onClick=${list}>${busy === "list" ? "Loading…" : "See models"}<//></div>`}
-    ${error && html`<p class="error" role="alert">${error}</p>`}
-    ${!(provider === "local" && active) && html`<footer class="row end"><${Button} kind="primary" type="submit" disabled=${!!busy}>${busy === "connect" ? "Testing…" : provider === "local" ? "Use built-in" : "Connect"}<//></footer>`}
-    ${!current.semantic_search && html`<p class="error">Search by meaning is unavailable because its model couldn't be downloaded. Harmony is matching words instead. Restart with an internet connection to fix this.</p>`}
-  </form>`;
-}
-
 function Profile({ app }) {
   const [name, setName] = useState(""), [asking, setAsking] = useState("");
   const total = app.map.memories.length;
@@ -164,7 +122,7 @@ export const SECTIONS = {
   shortcuts: { label: "Shortcuts", about: "Save the prompts you use often", View: Shortcuts },
   appearance: { label: "Appearance", about: "Theme, accent colour, text size and spacing", View: Appearance },
   layout: { label: "Sidebar", about: "Arrange pages and choose what shows", View: Layout },
-  model: { label: "Language model", about: "Connect the model that writes replies", View: Model },
+  model: { label: "Language model", about: "Paste an API key to use any model you like", View: ModelSettings },
   profile: { label: "Profiles and data", about: "Switch profile, reset or erase", View: Profile },
 };
 

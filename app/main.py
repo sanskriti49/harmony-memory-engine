@@ -199,7 +199,13 @@ def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services
 
 
 @router.delete("/users/{user_id}/memories")
-def delete_all_memories(user_id: str, svc: Services = Depends(services)) -> dict:
+def delete_all_memories(user_id: str, everything: bool = True, svc: Services = Depends(services)) -> dict:
+    """Erase the whole profile, or with everything=false only its memories, keeping tasks and settings."""
+    if not everything:
+        with svc.engine.user_lock(user_id):
+            n = svc.engine.delete_every_memory(user_id)
+            svc.assistant.forget_thread_state(user_id)
+        return {"deleted_count": n}
     with svc.engine.user_lock(user_id):
         n = svc.engine.delete_all(user_id)
         svc.repo.save_preferences(user_id, {})

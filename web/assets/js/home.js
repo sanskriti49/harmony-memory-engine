@@ -103,7 +103,7 @@ export function HomeView({ app }) {
 
   return html`<main class=${cx("home", step > 0 && step <= STEPS.length && "is-flooded", step > STEPS.length && "is-past")} ref=${page} onScroll=${place} tabindex="-1">
     <div class="home-bar"><${Button} kind="primary" class=${cx("bar-open", step === 0 && "is-away")} tabindex=${step === 0 ? -1 : undefined} onClick=${start}>Open Harmony<//>
-      <${IconButton} icon=${app.dark ? "sun" : "moon"} label=${app.dark ? "Light theme" : "Dark theme"} onClick=${() => app.setTheme(app.dark ? "light" : "dark")} /></div>
+      <${IconButton} icon=${app.dark ? "sun" : "moon"} label=${app.dark ? "Light theme" : "Dark theme"} onClick=${app.flipTheme} /></div>
     <div class="story">
       <div class="stage" ref=${stage} aria-hidden="true">
         ${STEPS.map((s, i) => html`<div key=${i} class=${cx("flood", `flood-${i + 1}`, step > i && "is-on")}></div>`)}
@@ -143,6 +143,7 @@ export function HomeView({ app }) {
         <div><input id="first" value=${draft} maxlength="2000" autocomplete="off" placeholder="I’m learning to bake bread" onInput=${(e) => setDraft(e.target.value)} />
           <${Button} kind="primary" type="submit" disabled=${!draft.trim()}>Start talking<//></div>
         ${app.model?.demo && html`<small>Other visitors can’t see your copy, and it’s erased after a day away.${app.model.generative ? " Messages go to an AI provider, so don’t enter anything private." : ""}</small>`}
+        <p class="own-key">Have an API key? <a href="#settings/model">Use any model you like</a></p>
       </form>
     </section>
   </main>`;

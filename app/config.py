@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     checkpoint_db_path: str = "./data/graph_checkpoints.db"
     embedding_model: str = "all-MiniLM-L6-v2"
 
-    llm_provider: Literal["groq", "gemini", "openai", "openai_compatible", "ollama", "local", "mock"] = "local"
+    llm_provider: Literal["groq", "gemini", "openai", "anthropic", "openrouter", "mistral", "deepseek", "xai", "cerebras",
+                          "openai_compatible", "ollama", "local", "mock"] = "local"
     llm_model: str = ""
     llm_allow_inference: bool = False
     llm_extraction_model: str = ""

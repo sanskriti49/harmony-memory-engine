@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validator
 
 from app.agent.curator import Curator
 from app.agent.dates import read_task
 from app.agent.tools import finish_task
+from app.api.demo import restore_samples
 from app.llm.factory import DEFAULT_BASE_URLS
+from app.llm.personal import acting_for
+from app.llm.providers import ListingError, list_models
 from app.memory import manual
 from app.memory.contracts import MemoryRecord
 from app.preferences import Kind, Preferences, load_preferences, save_preferences
@@ -202,8 +204,10 @@ class TuneAction(BaseModel):
 
 @router.post("/users/{user_id}/tune-up")
 def tune_up(user_id: str, svc: Services = Depends(get_services)) -> dict:
-    curator = Curator(svc.engine, svc.llm, model=svc.cfg.llm_reconciliation_model or None)
-    return {**curator.run(user_id, datetime.now(timezone.utc)), "waiting": svc.engine.reviews.waiting(user_id)}
+    with acting_for(user_id):
+        curator = Curator(svc.engine, svc.llm, model=svc.cfg.llm_reconciliation_model or None)
+        found = curator.run(user_id, datetime.now(timezone.utc))
+    return {**found, "waiting": svc.engine.reviews.waiting(user_id)}
 
 
 class Decision(BaseModel):
@@ -306,9 +310,22 @@ def delete_task(user_id: str, task_id: str, svc: Services = Depends(get_services
     return {"ok": True}
 
 
+@router.post("/users/{user_id}/samples")
+def bring_back_samples(user_id: str, svc: Services = Depends(get_services)) -> dict:
+    """On a demo, refill an emptied workspace with the sample data."""
+    if not svc.cfg.demo_mode:
+        raise HTTPException(404, "Sample data is only part of the demo.")
+    with svc.engine.user_lock(user_id):
+        if svc.engine.list_memories(user_id):
+            raise HTTPException(409, "Delete your memories first, then bring back the sample data.")
+        restore_samples(svc, user_id)
+    return {"ok": True}
+
+
 # --- model settings ----------------------------------------------------------
 
-Provider = Literal["local", "gemini", "groq", "openai", "ollama", "openai_compatible"]
+HostedProvider = Literal["gemini", "groq", "openrouter", "openai", "anthropic", "mistral", "deepseek", "xai", "cerebras"]
+Provider = Union[HostedProvider, Literal["local", "ollama", "openai_compatible"]]
 
 
 class ModelIn(BaseModel):
@@ -333,8 +350,39 @@ def _model_access(request: Request, svc: Services = Depends(get_services)) -> Se
 
 
 @router.get("/settings/model")
-def current_model(svc: Services = Depends(get_services)) -> dict:
-    return svc.describe_model()
+def current_model(request: Request, svc: Services = Depends(get_services)) -> dict:
+    return svc.describe_model(getattr(request.state, "visitor", ""))
+
+
+class KeyIn(BaseModel):
+    api_key: SecretStr = Field(default=SecretStr(""), max_length=400)
+    provider: Optional[HostedProvider] = None
+    model: str = Field(default="", max_length=200)
+
+
+def _key_owner(request: Request, svc: Services = Depends(get_services)) -> str:
+    """On a demo a key belongs to the visitor who pasted it. Elsewhere it is the server's, for whoever may change that."""
+    if not svc.cfg.demo_mode:
+        _model_access(request, svc)
+        return ""
+    if not (visitor := getattr(request.state, "visitor", "")):
+        raise HTTPException(403, "Open the demo in a browser to use your own key.")
+    return visitor
+
+
+@router.post("/settings/model/key")
+def use_key(body: KeyIn, owner: str = Depends(_key_owner), svc: Services = Depends(get_services)) -> dict:
+    """Connect from a key alone. It is held in memory, sent only to its own provider, and never written to disk."""
+    try:
+        return svc.connect_key(body.api_key.get_secret_value().strip(), body.provider or "", body.model.strip(), owner)
+    except ModelSettingsError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.delete("/settings/model/key")
+def drop_key(owner: str = Depends(_key_owner), svc: Services = Depends(get_services)) -> dict:
+    svc.disconnect_key(owner)
+    return svc.describe_model(owner)
 
 
 @router.post("/settings/model/options")
@@ -345,17 +393,12 @@ def model_options(body: ModelIn, svc: Services = Depends(_model_access)) -> dict
         raise HTTPException(422, "Enter the server address, starting with http:// or https://.")
     key = body.api_key.get_secret_value() or svc.saved_key(body.provider, body.base_url)
     try:
-        response = httpx.get(f"{base}/models", timeout=10, headers={"Authorization": f"Bearer {key}"} if key else {})
-    except httpx.HTTPError:
-        raise HTTPException(502, "Couldn't reach that provider. Check the address and that it's running.") from None
-    if response.status_code in (400, 401, 403):
-        raise HTTPException(422, "The provider didn't accept that key.")
-    try:
-        items = response.json()["data"]
-        names = sorted({str(item["id"]).removeprefix("models/") for item in items})
-    except (ValueError, KeyError, TypeError):
-        raise HTTPException(502, "The provider didn't return a list of models. You can type a model name instead.") from None
-    return {"models": names[:500]}
+        return {"models": list_models(base, key, body.provider)[:500]}
+    except ListingError as exc:
+        status, detail = {"key": (422, "The provider didn't accept that key."),
+                          "offline": (502, "Couldn't reach that provider. Check the address and that it's running.")}.get(
+                              str(exc), (502, "The provider didn't return a list of models. You can type a model name instead."))
+        raise HTTPException(status, detail) from None
 
 
 @router.post("/settings/model")
