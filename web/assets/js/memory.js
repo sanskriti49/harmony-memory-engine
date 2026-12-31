@@ -42,7 +42,7 @@ function Detail({ app, memory, onClose, onPick }) {
   const related = app.map.links.filter((l) => l.source === memory.memory_id || l.target === memory.memory_id)
     .map((l) => app.map.memories.find((m) => m.memory_id === (l.source === memory.memory_id ? l.target : l.source))).filter(Boolean);
   const save = async (changes) => { if (await app.act(() => api.editMemory(app.user.id, memory.memory_id, { expected_revision: memory.revision, ...changes }), "Saved")) setEditing(false); };
-  const origin = { manual: "You added this", import: "Imported" }[memory.origin] || "Learned in a chat";
+  const origin = { manual: "You added this", import: "Imported", sample: "Sample data" }[memory.origin] || "Learned in a chat";
   return html`<section class="detail" ref=${root} aria-label="Memory details">
     <header class="row between"><span class="kind-tag"><${Dot} kind=${memory.kind} /> ${kindOf(memory.kind).one}</span><${IconButton} icon="close" label="Close details" onClick=${onClose} /></header>
     ${editing ? html`<${MemoryForm} initial=${memory} submitLabel="Save" onSubmit=${save} onCancel=${() => setEditing(false)} />` : html`
@@ -132,7 +132,7 @@ export function MemoryView({ app }) {
       <div class="memory-empty"><${Ring} memories=${[]} caption=${html`<strong>Nothing yet</strong>`} />
         <div><h2>Your memory starts empty.</h2><p>Chat about yourself and what matters appears here, or add something directly.</p>
           <div class="row wrap"><${Button} kind="primary" onClick=${() => app.go("chat")}>Start chatting<//><${Button} kind="outline" onClick=${() => setAdding(true)}>Add a memory<//><${Button} onClick=${() => setPassport(true)}>Restore a backup<//>
-            ${app.model?.demo && html`<${Button} onClick=${app.bringSamples}>Bring back the sample data<//>`}</div></div></div>
+            ${app.guest && html`<${Button} onClick=${app.addSamples}>Look around with sample data<//>`}</div></div></div>
       ${adding && html`<${AddDialog} app=${app} onClose=${() => setAdding(false)} />`}${passport && html`<${Passport} app=${app} onClose=${() => setPassport(false)} />`}
     </div>`;
   }

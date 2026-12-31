@@ -1,4 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState, Icon, cx, plural, readable, kindOf } from "./lib.js";
+import { NameForm } from "./account.js";
 import { Markdown } from "./markdown.js";
 import { Ring } from "./ring.js";
 import { Waiting } from "./tune.js";
@@ -122,28 +123,42 @@ function Composer({ app, chat, draft, setDraft, inputRef }) {
   </form>`;
 }
 
+/** What a guest should know about where their words go, and how to leave the sample data behind. */
+function GuestNote({ app, fresh }) {
+  const link = (label, run) => html`<button type="button" class="text-btn" onClick=${run}>${label}</button>`;
+  const { model } = app;
+  return html`<div class="demo-note"><p>${app.sampled ? "You're looking around with made-up sample data. " : "You're a guest. "}${app.guest && "Other visitors can't see what you save here, and it's erased after a day away or when the server restarts. "}
+      ${app.guest && model.generative && `Messages go to ${model.own_key ? "the provider you connected" : "an AI provider"}, so don't enter anything private.`}</p>
+    <div class="row wrap">${app.guest && app.accounts && link("Create an account to keep it", () => app.openAccount("up"))}
+      ${app.sampled ? link("Clear the sample data", app.clearSamples) : fresh && link("Look around with sample data", app.addSamples)}
+      ${app.guest && !model.own_key && link("Use your own API key", () => app.go("settings/model"))}</div></div>`;
+}
+
 function Welcome({ app, setDraft, focus }) {
-  const { memories, links } = app.map;
-  const name = memories.find((m) => m.key === "identity.name")?.value.match(/is\s+(\S+)/)?.[1];
-  const fresh = memories.length === 0;
+  const { memories, links } = app.map, secret = app.chat.guest;
+  const name = app.callName.split(" ")[0], fresh = memories.length === 0;
   const start = (text) => { setDraft(text); focus(); };
   const ideas = fresh
-    ? [["Introduce yourself", "My name is "], ["Share what you enjoy", "I love "], ["Set a goal", "I'm trying to "], ["Choose how I reply", "Keep your answers "]]
-    : (app.tune?.gaps || []).slice(0, app.prefs.shortcuts.length ? 1 : 2).map((g) => [g.question.split(".")[0], g.starter]);
+    ? [["Share what you enjoy", "I love "], ["Set a goal", "I'm trying to "], ["Choose how I reply", "Keep your answers "]]
+    : (app.tune?.gaps || []).slice(0, app.prefs.shortcuts.length ? 1 : 2).map((g) => [g.question.split(/(?<=\?)/)[0], g.starter]);
+  const [title, about] = secret ? ["This one stays between us.", "Nothing in a private chat is saved, and I won't use what I know about you."]
+    : fresh ? ["What should I call you?", `I'm ${app.prefs.assistant_name}. I learn as you talk and use it in every later chat. You can see, change or erase all of it.`]
+    : [name ? `Good to see you, ${name}.` : "Good to see you.", memories.length < 3 ? "Tell me about yourself as we go, and I'll use it in every later chat."
+      : `I have ${memories.length} memories to draw on. Ask me anything, or pick up from here.`];
   return html`<div class="welcome"><div class="welcome-text">
-    <h1>${fresh ? "Tell me something worth remembering." : name ? `Good to see you, ${name}.` : "Good to see you."}</h1>
-    <p>${fresh ? "I learn as you talk and use it in every later chat. You can see, change or erase all of it."
-      : `I have ${plural(memories.length, "memory", "memories")} to draw on. Ask me anything, or pick up from here.`}</p>
-    ${app.model?.demo && html`<p class="demo-note">This is a live demo with sample data. Other visitors can't see your copy, and it's erased after a day away. ${app.model.generative && html`Messages go to ${app.model.own_key ? "the provider you connected" : "an AI provider"}, so don't enter anything private. `}${!fresh && html`<button type="button" class="text-btn" onClick=${app.eraseAll}>Start with an empty one</button>`}${!app.model.own_key && html` <button type="button" class="text-btn" onClick=${() => app.go("settings/model")}>Use your own API key</button>`}</p>`}
+    <h1>${title}</h1>
+    <p>${about}</p>
+    ${fresh && !secret && html`<${NameForm} app=${app} action="Continue" large />`}
     <div class="starters">
       ${!fresh && html`<button type="button" onClick=${() => app.send("Plan my day")}>Plan my day</button>
-        <button type="button" onClick=${() => app.send("What do you remember about me?")}>What do you remember about me?</button>
+        ${!secret && html`<button type="button" onClick=${() => app.send("What do you remember about me?")}>What do you remember about me?</button>`}
         <button type="button" onClick=${() => start("Remind me to ")}>Remind me to…</button>`}
       ${app.prefs.shortcuts.slice(0, 5).map((s) => html`<button type="button" key=${`mine-${s.label}`} class="mine" onClick=${() => app.runPrompt(s.prompt)}><${Icon} name="bolt" size=${16} />${s.label}</button>`)}
-      ${ideas.map(([label, text]) => html`<button type="button" key=${label} onClick=${() => start(text)}>${label}</button>`)}
-    </div></div>
-    <${Ring} memories=${app.chat.guest ? [] : memories} links=${links} onSelect=${(id) => app.openMemory(id)}
-      caption=${app.chat.guest ? html`<strong>Private</strong><span>memory is off</span>` : fresh ? html`<span>Each thing I learn becomes a point on this ring</span>` : null} />
+      ${!secret && ideas.map(([label, text]) => html`<button type="button" key=${label} onClick=${() => start(text)}>${label}</button>`)}
+    </div>
+    ${(app.guest || app.sampled) && app.model && html`<${GuestNote} app=${app} fresh=${fresh} />`}</div>
+    <${Ring} memories=${secret ? [] : memories} links=${links} onSelect=${(id) => app.openMemory(id)}
+      caption=${secret ? html`<strong>Private</strong><span>memory is off</span>` : fresh ? html`<span>Each thing I learn becomes a point on this ring</span>` : null} />
   </div>`;
 }
 
@@ -171,7 +186,7 @@ export function ChatView({ app }) {
   const input = useRef(), end = useRef();
   const count = chat.messages.length, lastMessage = chat.messages[count - 1];
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, lastMessage?.pending, lastMessage?.learned]);
-  useEffect(() => { if (matchMedia("(min-width: 900px)").matches) input.current?.focus(); }, [chat.key]);
+  useEffect(() => { if (matchMedia("(min-width: 900px)").matches) (document.getElementById("your-name") || input.current)?.focus(); }, [chat.key]);
   useEffect(() => { if (app.draft) { setDraft(app.draft); app.setDraft(""); focus(); } }, [app.draft]);
   const focus = () => requestAnimationFrame(() => {
     const el = input.current, blank = el.value.match(/\{[^{}\n]+\}/), end = el.value.length;

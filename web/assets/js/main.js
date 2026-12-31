@@ -1,5 +1,6 @@
-import { html, render, useCallback, useEffect, useRef, useState, cx, dayLabel, isoDay, store } from "./lib.js";
-import { api } from "./api.js";
+import { html, render, useCallback, useEffect, useRef, useState, cx, dayLabel, isoDay, nameIn, store } from "./lib.js";
+import { AccountDialog } from "./account.js";
+import { api, firstSession } from "./api.js";
 import { HomeView } from "./home.js";
 import { Brand } from "./logo.js";
 import { moveKind, swap } from "./motion.js";
@@ -26,9 +27,14 @@ const COMMANDS = [
   { label: "Remind me", prompt: "Remind me to {do something} {tomorrow}" }, { label: "Remember", prompt: "Remember that {something about me}" },
 ];
 
-function App() {
-  const [profiles, setProfiles] = useState(() => store.get("profiles", ["Me"]));
-  const [user, setUser] = useState(() => { const name = store.get("profile", "Me"); return { name, id: userId(name) }; });
+/** Profiles belong to the account when there is one, so every device shows the same list. */
+const profilesOf = (session) => { const list = session.account ? session.account.profiles : store.get("profiles", ["Me"]); return list.length ? list : ["Me"]; };
+const wasSignedOut = () => { try { const was = sessionStorage.getItem("harmony.expired"); sessionStorage.removeItem("harmony.expired"); return !!was; } catch { return false; } };
+
+function App({ session: began }) {
+  const [session, setSession] = useState(began), [accountDialog, setAccountDialog] = useState(() => (began.accounts && !began.account && wasSignedOut() ? "expired" : null));
+  const [profiles, setProfiles] = useState(() => profilesOf(began));
+  const [user, setUser] = useState(() => { const last = store.get("profile", "Me"), name = profiles.includes(last) ? last : profiles[0]; return { name, id: userId(name) }; });
   const [{ view, section }, setPlace] = useState(readPlace);
   const [prefs, setPrefsState] = useState(DEFAULT_PREFS), [theme, setThemeState] = useState(() => localStorage.getItem("harmony.theme") || "system");
   const [collapsed, setCollapsed] = useState(() => store.get("sidebar.collapsed", false)), [palette, setPalette] = useState(false);
@@ -201,7 +207,25 @@ function App() {
     } catch (e) { toast(e.message); }
   };
 
+  const callName = nameIn(map.memories);
+  /** Someone else's data must never linger on screen, so changing who is signed in starts the page afresh. */
+  const freshPage = (place) => { store.drop("profile", "profiles", "name"); location.hash = place; location.reload(); };
+
   const app = {
+    accounts: session.accounts, account: session.account, guest: session.guest, callName, rememberedName: store.get("name", ""),
+    displayName: user.name !== "Me" ? user.name : callName || session.account?.username || (session.guest ? "Guest" : "Me"),
+    sampled: map.memories.some((m) => m.origin === "sample"),
+    openAccount: (mode) => { setMenu(false); setAccountDialog(mode); },
+    signUp: async (username, password) => {
+      const account = await api.signUp(username, password, profiles);
+      setSession((s) => ({ ...s, account, guest: false })); setAccountDialog(null); toast("Account created. Everything here is saved to it.");
+    },
+    signIn: async (username, password) => { await api.signIn(username, password); freshPage("chat"); },
+    signOut: async () => { try { await api.signOut(); forgetKey(); freshPage("home"); } catch (e) { toast(e.message); } },
+    closeAccount: async (password) => { await api.closeAccount(password); forgetKey(); freshPage("home"); },
+    callMe: async (name) => { const saved = await act(() => api.setName(user.id, name), callName ? "Saved" : null); if (saved) store.set("name", name); },
+    addSamples: () => act(() => api.addSamples(user.id), null, "all"),
+    clearSamples: () => act(() => api.clearSamples(user.id), "Sample data cleared", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
     user, profiles, map, tasks, threads, tune, tuning, model, ready, chat, selected, draft, view, section, prefs, theme, dark, collapsed,
     commands: [...prefs.shortcuts.map((s) => ({ ...s, mine: true })), ...COMMANDS],
     models, connectKey, pastedKey, setPastedKey,
@@ -232,15 +256,17 @@ function App() {
       : act(() => api.forget(user.id, c.memory_id), "Forgotten")),
     stopSaving: () => act(() => api.stopSaving(user.id, chat.threadId), "This chat is off the record", "all").then((ok) => ok && setChat((c) => ({ ...c, saving: false, messages: [{ id: nextId++, role: "notice", text: "This chat is off the record. What was said before has been forgotten." }] }))),
     forgetMemories: () => act(() => api.forgetMemories(user.id), "All memories deleted", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
-    bringSamples: () => act(() => api.bringSamples(user.id), "Sample data is back", "all").then((ok) => { if (ok) load(user.id, api.prefs, setPrefsState).catch(() => {}); }),
-    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),
+    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { store.drop("name"); setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),
     switchUser: (name) => {
       const next = [name, ...profiles.filter((p) => userId(p) !== userId(name))].slice(0, 12);
-      setProfiles(next); store.set("profiles", next); store.set("profile", name); setUser({ name, id: userId(name) }); go("chat");
+      setProfiles(next); store.set("profile", name);
+      if (session.account) api.saveProfiles(next).catch((e) => toast(e.message)); else store.set("profiles", next);
+      setUser({ name, id: userId(name) }); go("chat");
     },
   };
   const View = VIEWS[view];
   const extras = html`${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
+    ${accountDialog && html`<${AccountDialog} app=${app} start=${accountDialog} onClose=${() => setAccountDialog(null)} />`}
     <div class=${cx("toasts", view === "chat" && "is-top")} role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>`;
   if (view === "home") return html`<${HomeView} app=${app} />${extras}`;
   return html`<div class=${cx("shell", menu && "menu-open", collapsed && "is-collapsed")}>
@@ -253,5 +279,6 @@ function App() {
 }
 
 const root = document.getElementById("app");
+const session = await firstSession;
 root.textContent = "";
-render(html`<${App} />`, root);
+render(html`<${App} session=${session} />`, root);

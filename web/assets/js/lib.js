@@ -23,6 +23,9 @@ export const readable = (value) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
+/** The name someone has asked to be called, from their memories. */
+export const nameIn = (memories) => memories.find((m) => m.key === "identity.name")?.value.match(/\b(?:is|by|called)\s+(.+?)\.?$/i)?.[1] || "";
+
 export const isoDay = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export const parseDay = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -56,6 +59,7 @@ export function ago(iso) {
 const store = {
   get(key, fallback = null) { try { return JSON.parse(localStorage.getItem(`harmony.${key}`)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(`harmony.${key}`, JSON.stringify(value)); } catch { /* private mode */ } },
+  drop(...keys) { try { keys.forEach((key) => localStorage.removeItem(`harmony.${key}`)); } catch { /* private mode */ } },
 };
 export { store };
 
@@ -86,6 +90,7 @@ const PATHS = {
   edit: "M4 20l1-4L16 5l3 3L8 19z",
   check: "M5 12.500l4.500 4.500L19 7",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  leave: "M14 4H5v16h9M10 12h10M16.500 8.500 20 12l-3.500 3.500",
   lock: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
   panel: "M4 5h16v14H4zM15 5v14",
   settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800",

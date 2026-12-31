@@ -196,7 +196,7 @@ textarea { resize: vertical; display: block; }
 .composer-row { display: flex; align-items: center; justify-content: space-between; }
 .private-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 9px; font-size: 14px; font-weight: 560; color: var(--ink-2); }
 .private-toggle:hover:not(:disabled) { background: var(--soft); }
-.private-toggle.is-on { background: var(--ink); color: var(--invert); opacity: 1; }
+.private-toggle.is-on, .private-toggle.is-on:hover:not(:disabled) { background: var(--ink); color: var(--invert); opacity: 1; }
 .send { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: var(--on-accent); }
 .send:disabled { background: var(--soft); color: var(--ink-2); opacity: 1; }
 .welcome { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 5vw, 72px); width: min(100% - 40px, 1000px); margin-inline: auto; padding: 24px 0; }
@@ -214,7 +214,8 @@ textarea { resize: vertical; display: block; }
 .recalled button:hover { background: var(--soft); }
 .recalled .dot { margin-top: 5px; } .recalled span { display: grid; }
 
-.demo-note { padding: 12px 14px; border-radius: 12px; background: var(--soft); font-size: 15px; }
+.demo-note { display: grid; gap: 6px; margin-top: 8px; max-width: 38em; padding: 12px 14px; border-radius: 12px; background: var(--soft); }
+.welcome .demo-note p { font-size: 14px; line-height: 1.45; } .demo-note .row { gap: 2px 18px; }
 .starters .mine { display: inline-flex; align-items: center; gap: 6px; }
 .starters .mine .icon { color: var(--accent); }
 .composer { position: relative; }
@@ -366,8 +367,14 @@ input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset
 .toasts.is-top { inset: 18px 0 auto; }
 .toast { max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 12px; background: var(--ink); color: var(--invert); font-weight: 560; font-size: 15px; animation: arrive .25s ease-out; }
 
+/* Names and accounts */
+.name-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: end; max-width: 460px; }
+.name-form label:not(.sr) { grid-column: 1 / -1; font-size: 16px; font-weight: 680; } .name-form .btn { min-height: 44px; }
+.name-form.is-large { margin-top: 4px; } .name-form.is-large input { min-height: 52px; padding-inline: 16px; font-size: 18px; } .name-form.is-large .btn { min-height: 52px; padding-inline: 20px; font-size: 16px; }
+.reveal { position: relative; display: block; } .reveal input { padding-inline-end: 62px; } .reveal .text-btn { position: absolute; inset: 0 0 0 auto; padding: 0 14px; }
+.switch-mode { text-align: center; font-size: 15px; } .switch-mode .text-btn { font-size: 15px; color: var(--ink); }
+
 /* Your own key */
-.demo-note .text-btn + .text-btn { margin-inline-start: 14px; }
 .model-now .switch-text { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; } .model-now .model-list .switch-text { font-size: 15px; font-weight: 560; }
 .model-now > .switch-row { cursor: default; }
 .key-links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 15px; } .key-links a, .own-key a { font-weight: 600; }

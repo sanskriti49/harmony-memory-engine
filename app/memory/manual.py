@@ -88,9 +88,22 @@ def edit_memory(engine, user_id: str, memory_id: str, expected_revision: int, ch
         return engine.repo.update_memory(
             user_id, memory_id, expected_revision, value=value, category=changes.get("kind", record.category),
             expires_at=expires_at, embedding=embedding, aux_embedding=aux, source_observed_at=now,
-            metadata={**record.metadata, "applies_when": applies_when, "embedding_model": engine.embedder.name,
+            metadata={**record.metadata, "origin": "manual" if record.metadata.get("origin") == "sample" else record.metadata.get("origin", "chat"),
+                      "applies_when": applies_when, "embedding_model": engine.embedder.name,
                       "durability": "temporary" if expires_at else "persistent"},
         )
+
+
+def set_name(engine, user_id: str, name: str) -> MemoryRecord:
+    """Save what to call someone, in place of any name saved before."""
+    name = _clean(name)
+    if not re.fullmatch(r"[^\W\d_][^<>{}\[\]\"]*", name):
+        raise WriteRejectedError("invalid_name")
+    with engine.user_lock(user_id):
+        saved = engine.repo.get_by_key(user_id, "identity.name")
+        if saved is None:
+            return add_memory(engine, user_id, f"Name is {name}", key="identity.name")
+        return edit_memory(engine, user_id, saved.memory_id, saved.revision, {"value": f"Name is {name}", "expires_at": None})
 
 
 def end_of_day(day: str) -> datetime:

@@ -34,7 +34,7 @@ function KeyBox({ app, connect, busy, problem, asking }) {
     ${problem && html`<p class="error" role="alert">${problem}</p>`}
     <label class="switch-row"><span class="switch-text">Remember on this device<small>Leave this off on a shared computer. The key is then forgotten when you close this tab.</small></span>
       <input type="checkbox" role="switch" checked=${remember} onChange=${(e) => setRemember(e.target.checked)} /><span class="switch" aria-hidden="true"></span></label>
-    <p class="muted">${app.model.demo ? "Your key is used only for your own chats. It passes through this demo's server, which holds it in memory and never saves it." : "The key is held in memory and never written to Harmony's files."} Your messages and relevant memories go to the provider you connect, and it may charge you.</p>
+    <p class="muted">${app.model.demo ? "Your key is used only for your own chats. It passes through this server, which holds it in memory and never saves it." : "The key is held in memory and never written to Harmony's files."} Your messages and relevant memories go to the provider you connect, and it may charge you.</p>
     <p class="key-links"><span>No key yet? Free ones:</span>${free.map((p) => html`<a key=${p.id} href=${p.key_page} target="_blank" rel="noreferrer">${p.name}</a>`)}</p>
   </form>`;
 }

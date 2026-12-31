@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,16 +39,23 @@ class Settings(BaseSettings):
     # Who may connect a model from the UI: loopback clients only, anyone who can reach the server, or nobody.
     model_settings_access: Literal["loopback", "any", "off"] = "loopback"
 
-    # A public demo: each visitor gets a private workspace with sample data, and nothing is kept.
+    # A public demo: each visitor gets a private workspace, and nothing is kept.
     demo_mode: bool = False
     demo_chats_per_day: int = Field(default=1000, ge=1)
     demo_folder: str = Field(default="", exclude=True)  # set while the demo runs
+    # Adds sign-up to the public demo. Accounts live in DATABASE_URL, so that folder must survive a restart.
+    accounts: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def accounts_need_separate_workspaces(self) -> "Settings":
+        self.demo_mode = self.demo_mode or self.accounts
+        return self
 
     @property
     def sqlite_path(self) -> str:

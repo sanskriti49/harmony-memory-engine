@@ -55,7 +55,7 @@ Try this:
 
 ## Put a demo online
 
-The Docker image starts as a public demo that is safe to share. Each visitor gets a separate workspace with sample data, nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts. It needs no password or paid plan.
+The Docker image starts as a public demo that is safe to share. Each visitor gets a separate, empty workspace and is asked what to be called. They can add sample data to look around with, and clear it again in one click. Nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts. It needs no password or paid plan.
 
 **Render (free):** sign in at [render.com](https://render.com) with GitHub, choose **New > Blueprint**, pick this repository, paste a free [Gemini API key](https://aistudio.google.com/apikey) when asked for `GEMINI_API_KEY`, and select **Apply**. `render.yaml` holds the other settings. The key gives visitors open-ended replies. Without one, or whenever its free quota runs out, the demo answers with the built-in engine instead. The free plan sleeps after 15 minutes without a visitor, and the next visit wakes it.
 
@@ -66,15 +66,31 @@ docker build -t harmony .
 docker run -p 8000:8000 harmony
 ```
 
-**For your own use**, with data that is kept and reachable only from this computer:
+Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
+
+Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
+
+### Accounts
+
+Set `ACCOUNTS=true` to let people sign up with a username and password. They can still try Harmony as a guest first, and signing up keeps everything they have done so far. Their memories, tasks, settings and profiles then follow them to any device. Guests are still erased.
+
+Accounts need storage that survives a restart, so keep `/srv/harmony/data` (or wherever `DATABASE_URL` and `CHECKPOINT_DB_PATH` point) on a real disk, and serve the site over HTTPS:
+
+```bash
+docker run -p 8000:8000 -e ACCOUNTS=true -v harmony-accounts:/srv/harmony/data harmony
+```
+
+Render's free plan wipes its disk whenever the server sleeps, so leave accounts off there. `render.yaml` shows what to change on a paid plan.
+
+Passwords are stored as salted scrypt hashes. Ten wrong tries lock a username for 15 minutes, and changing a password signs out every other device. There is no reset by email. Whoever runs the server can set a new password with `python -m app --reset-password USERNAME`.
+
+### Just for you
+
+With data that is kept, and reachable only from this computer:
 
 ```bash
 docker compose up -d
 ```
-
-Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
-
-Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
 
 ## Make it yours
 
@@ -123,6 +139,10 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
 - `GET`, `PATCH`, `DELETE /users/{user_id}/preferences` — see, change or reset settings
 - `POST /users/{user_id}/reviews/{review_id}` — keep or discard something Harmony asked to remember
+- `GET`, `POST`, `DELETE /session`, `POST /session/sign-up` — who is signed in, sign in, sign out and create an account (with `ACCOUNTS=true`)
+- `POST /session/password`, `POST /session/close` — change the password, or delete the account and everything in it
+- `PUT /users/{user_id}/name` — what to call someone, saved as a memory
+- `POST` and `DELETE /users/{user_id}/samples` — add or clear the demo's sample data
 - `POST /users/{user_id}/memories`, `PATCH …/{memory_id}`, `GET …/{memory_id}/history` — add, edit (with `expected_revision`) and see earlier versions
 - `GET /users/{user_id}/memory-map`, `GET /users/{user_id}/recall?q=` — related memories, and a preview of what a message would recall and why
 - `GET` and `POST /users/{user_id}/passport` — export and import

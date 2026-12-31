@@ -13,8 +13,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.api.demo import DemoWorkspaces, demo_settings, remove_demo_data
+from app.api.demo import DemoWorkspaces, demo_settings, erase_guests, remove_demo_data
 from app.api.guard import SameSiteGuard
+from app.api.session import router as session_router
 from app.api.streaming import stream_turn
 from app.api.workspace import router as workspace_router
 from app.config import settings
@@ -31,6 +32,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
         app.state.services = build_services(app.state.cfg, embedding_fallback=True)
+    erase_guests(app.state.services)
     try:
         yield
     finally:
@@ -39,6 +41,15 @@ async def lifespan(app: FastAPI):
             svc.close()
             app.state.services = None
         remove_demo_data(app.state.cfg)
+
+
+class Assets(StaticFiles):
+    """Fonts are kept by the browser. Everything else is checked for changes, so a new release never runs beside old scripts."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "public, max-age=2592000" if path.endswith(".woff2") else "no-cache"
+        return response
 
 
 router = APIRouter()
@@ -272,8 +283,9 @@ def create_app(svc: Services | None = None) -> FastAPI:
     api.add_exception_handler(MemoryNotFoundError, not_found)
     api.include_router(router)
     api.include_router(workspace_router)
+    api.include_router(session_router)
     if WEB_DIR.is_dir():
-        api.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+        api.mount("/assets", Assets(directory=WEB_DIR / "assets"), name="assets")
 
         @api.get("/heading-font.css", include_in_schema=False)
         def heading_font() -> Response:

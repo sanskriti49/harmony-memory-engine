@@ -5,9 +5,17 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /health
+    # For accounts, use a paid plan with a disk (the free plan loses its files whenever it sleeps):
+    # set plan to starter, then uncomment these lines and ACCOUNTS below.
+    # disk:
+    #   name: harmony-data
+    #   mountPath: /srv/harmony/data
+    #   sizeGB: 1
     envVars:
       - key: DEMO_MODE
         value: "true"
+      # - key: ACCOUNTS
+      #   value: "true"
       # Open-ended replies. Without a working key the demo uses the built-in engine.
       - key: LLM_PROVIDER
         value: gemini

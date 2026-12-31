@@ -88,6 +88,7 @@ class MemoryEngine:
     ) -> None:
         self.repo = repo
         self.reviews = ReviewQueue(self)
+        self.verdicts: dict[str, dict] = {}  # Tune-up's model answers, per user, until a memory changes
         self.llm = llm
         self.embedder = embedder
         self.extraction_mode = extraction_mode
@@ -401,6 +402,7 @@ class MemoryEngine:
     def delete_memories(self, user_id: str, memory_ids: list[str],
                         requested_at: Optional[datetime] = None) -> list[str]:
         with self.user_lock(user_id):
+            self.verdicts.pop(user_id, None)
             return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow())
 
     def delete_every_memory(self, user_id: str) -> int:
@@ -409,7 +411,12 @@ class MemoryEngine:
             self.reviews.clear(user_id)
             return len(self.delete_memories(user_id, [m.memory_id for m in self.repo.list_memories(user_id, include_expired=True)]))
 
+    def forget_working_state(self, user_id: str) -> None:
+        """Drop what is held in process memory about this user's memories."""
+        self.reviews.clear(user_id)
+        self.verdicts.pop(user_id, None)
+
     def delete_all(self, user_id: str, requested_at: Optional[datetime] = None) -> int:
         with self.user_lock(user_id):
-            self.reviews.clear(user_id)
+            self.forget_working_state(user_id)
             return self.repo.forget_all(user_id, requested_at or utcnow())

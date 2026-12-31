@@ -29,6 +29,7 @@ class Provider:
         self.failing: dict[str, tuple[int, str]] = {}
         self.refuses: dict[str, str] = {}
         self.thinks_first = False
+        self.says = ""
         self.asked: list[tuple[str, dict]] = []
         outer = self
 
@@ -62,7 +63,7 @@ class Provider:
                 room = body.get("max_tokens") or body.get("max_completion_tokens")
                 if outer.thinks_first and room < 1000:
                     return self.reply(200, {"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
-                self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"content": f"from {body['model']}"}}],
+                self.reply(200, {"choices": [{"finish_reason": "stop", "message": {"content": outer.says or f"from {body['model']}"}}],
                                  "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -215,11 +216,26 @@ def test_acting_for_ends_with_its_block():
     assert llm._current() == ("shared", False)
 
 
-def test_all_memories_can_go_while_tasks_stay_and_samples_can_return(site):
+def test_all_memories_can_go_while_tasks_stay(site):
     count = lambda: len(site.get("/users/me/memories", headers=ANN).json())  # noqa: E731
-    assert count() == 14
-    assert site.post("/users/me/samples", headers=ANN).status_code == 409
-    assert site.delete("/users/me/memories?everything=false", headers=ANN).json() == {"deleted_count": 14}
+    site.post("/users/me/samples", headers=ANN)
+    assert count() == 13
+    assert site.delete("/users/me/memories?everything=false", headers=ANN).json() == {"deleted_count": 13}
     assert count() == 0 and len(site.get("/users/me/tasks", headers=ANN).json()) == 3
-    assert site.post("/users/me/samples", headers=ANN).status_code == 200
-    assert count() == 14 and len(site.get("/users/me/tasks", headers=ANN).json()) == 3
+
+
+def test_tune_up_asks_the_model_about_a_pair_only_once(site, provider):
+    connect(site, ANN, api_key=GROQ)
+    site.post("/users/me/samples", headers=ANN)
+    tune = lambda: site.post("/users/me/tune-up", headers=ANN).json()  # noqa: E731
+    asked = lambda: sum("PAIRS (data)" in str(body["messages"]) for _, body in provider.asked)  # noqa: E731
+    provider.says = '{"verdicts": [{"pair": 1, "relation": "conflict", "merged": ""}]}'
+    first = tune()
+    assert first["used_model"] and first["suggestions"] and asked() == 1
+    assert tune()["suggestions"] == first["suggestions"] and asked() == 1
+    changed = first["suggestions"][0]["memories"][0]
+    site.patch(f"/users/me/memories/{changed['memory_id']}", headers=ANN, json={"expected_revision": 1, "applies_when": "work"})
+    tune()
+    assert asked() == 2
+    site.delete("/users/me/memories?everything=false", headers=ANN)
+    assert not any(site.svc.engine.verdicts.values())

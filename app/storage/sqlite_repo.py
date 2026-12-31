@@ -13,7 +13,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from app.memory.contracts import (
     MemoryCandidate,
@@ -1500,6 +1500,25 @@ class SQLiteMemoryRepository:
             latest[row["thread_id"]] |= {"guest": bool(row["guest"]), "saving_enabled": not (row["guest"] or row["do_not_store"])}
         ordered = sorted((t for t in latest.values() if "guest" in t), key=lambda t: t["updated_at"], reverse=True)[:limit]
         return [{**t, "title": " ".join(t["title"].split())[:80], "updated_at": _to_iso(t["updated_at"])} for t in ordered]
+
+    # --- whole workspaces ----------------------------------------------------
+
+    def erase_users(self, belongs: Callable[[str], bool]) -> tuple[list[str], list[str]]:
+        """Delete every row of the users picked by `belongs`. Returns their ids and their threads' ids.
+
+        Without its source message, anything still being learned is refused when it tries to save.
+        """
+        with self.transaction() as conn:
+            tables = [t["name"] for t in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+                      if any(c["name"] == "user_id" for c in conn.execute(f"PRAGMA table_info({t['name']})"))]
+            everyone = {row[0] for t in tables for row in conn.execute(f"SELECT DISTINCT user_id FROM {t}")}
+            users = sorted(user_id for user_id in everyone if belongs(user_id))
+            threads = [row[0] for u in users for row in conn.execute("SELECT thread_id FROM threads WHERE user_id = ?", (u,))]
+            for table in tables:
+                conn.executemany(f"DELETE FROM {table} WHERE user_id = ?", [(u,) for u in users])
+        for user_id in users:
+            self._drop_transcript(user_id)
+        return users, threads
 
     # --- preferences ---------------------------------------------------------
 

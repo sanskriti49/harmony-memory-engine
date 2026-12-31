@@ -11,6 +11,7 @@ from typing import Any, Optional
 from fastapi import Request
 from pydantic import SecretStr
 
+from app.accounts import Accounts
 from app.config import Settings, settings as default_settings
 from app.graph.assistant import Assistant, sqlite_checkpointer
 from app.llm.base import LLMError
@@ -36,6 +37,7 @@ class Services:
     engine: MemoryEngine
     assistant: Assistant
     llm: object
+    accounts: Optional[Accounts] = None
 
     def saved_key(self, provider: str, base_url: str = "") -> str:
         """The key already in use for this provider and address, so it need not be typed twice."""
@@ -220,4 +222,4 @@ def build_services(cfg: Optional[Settings] = None, *, llm=None, embedder=None,
         Path(cfg.checkpoint_db_path).parent.mkdir(parents=True, exist_ok=True)
         checkpointer = sqlite_checkpointer(cfg.checkpoint_db_path)
     assistant = Assistant(engine, llm, checkpointer=checkpointer, response_model=cfg.llm_response_model or None)
-    return Services(cfg, repo, engine, assistant, llm)
+    return Services(cfg, repo, engine, assistant, llm, Accounts(repo) if cfg.accounts else None)
