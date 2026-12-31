@@ -188,3 +188,21 @@ def test_older_databases_gain_the_new_task_columns(tmp_path):
     repo = SQLiteMemoryRepository(str(path))
     assert repo.get_task("u", "t")["repeats"] is None
     assert repo.add_task("u", "New", due_on="2027-01-01", repeats="daily")["repeats_from"] == "2027-01-01"
+
+
+@pytest.mark.parametrize("text, value, kind, kept", [
+    ("How far is a 10 mile run?", "The user wants to know the distance of a 10 mile run in kilometres", "fact", False),
+    ("What's the weather?", "The user asked about the weather", "other", False),
+    ("Remind me to call Ana tomorrow", "The user needs to call their sister Ana on 2027-01-01", "event", False),
+    ("Remind me to call my sister Ana", "The user has a sister named Ana", "relationship", True),
+    ("I want to learn the cello", "The user wants to learn the cello", "goal", True),
+    ("I'm curious about astronomy", "The user is curious about astronomy", "preference", True),
+    ("I have a flight to Goa on 15 January", "The user has a flight to Goa on 15 January", "event", True),
+    ("I need to finish my thesis by May", "The user needs to finish their thesis by May", "goal", True),
+    ("I was asked to lead the design team", "The user was asked to lead the design team", "fact", True),
+])
+def test_questions_and_reminders_do_not_become_memories(text, value, kind, kept):
+    from app.memory.extraction import Proposal, is_passing_request
+    from tests.conftest import prop
+    proposal = Proposal(**prop(key="k", value=value, evidence=text, kind=kind))
+    assert is_passing_request(proposal, [text]) is not kept

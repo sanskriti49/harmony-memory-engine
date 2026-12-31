@@ -1,5 +1,7 @@
 # Harmony Memory Engine
 
+**[Try the live demo](https://harmony-memory.onrender.com/)**, no sign-up needed. It sleeps when nobody is using it, so the first visit can take about a minute.
+
 Harmony is a personal assistant that remembers. It learns lasting facts and preferences as you chat, brings back only the ones that matter to the message in front of it, and lets you see, change or erase everything it knows.
 
 ![Harmony's welcome screen, with a ring showing 14 memories grouped by kind](docs/images/welcome.png)
@@ -137,7 +139,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **329 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **338 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

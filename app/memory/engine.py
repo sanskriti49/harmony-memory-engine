@@ -19,7 +19,7 @@ import numpy as np
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
 from app.memory.contracts import MemoryRecord, OperationType, RetrievalResult
 from app.memory.embeddings import Embedder, valid_content_vectors
-from app.memory.extraction import Proposal, extract
+from app.memory.extraction import Proposal, extract, is_passing_request
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
 from app.memory.review import ReviewQueue
@@ -196,7 +196,7 @@ class MemoryEngine:
             model=self.extraction_model,
         )
         self._lat("extraction_llm", (time.perf_counter() - t0) * 1000)
-        batch.proposals = result.memories
+        batch.proposals = [p for p in result.memories if not is_passing_request(p, batch.user_texts)]
         return batch
 
     def plan(self, batch: ProposalBatch) -> Plan:
