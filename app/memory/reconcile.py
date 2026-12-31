@@ -83,7 +83,9 @@ _ENDURING_INTENT = re.compile(
     r"\b(?:always|usually|every|regularly|by default|from now on|long[- ]term|"
     r"ongoing|over the next|for the next|for several|for months|until)\b", re.I,
 )
-_CLAUSE = re.compile(r"(?<=[.!?;])\s+|(?:,\s*|\s+and\s+)(?=(?:i|we|my|our|need|please)\b)", re.I)
+_CLAUSE = re.compile(r"(?<=[.!?;।])\s+|(?:,\s*|\s+and\s+)(?=(?:i|we|my|our|need|please)\b)"
+                     r"|(?:,\s*|\s+(?:और|aur)\s+)(?=(?:मैं|मुझे|मेरा|मेरी|मेरे|main|mujhe|mera|meri|mere)\s)"
+                     r"|(?:,\s*|\s+y\s+)(?=(?:yo|me|mi|mis|soy|vivo|trabajo|tengo|estoy|prefiero)\b)", re.I)
 _ENTITY_CATEGORIES = frozenset({"project", "goal", "event", "relationship"})
 
 _SLOT_WORDS = content_stems(

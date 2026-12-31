@@ -23,6 +23,7 @@ from app.memory.engine import MemoryEngine, WriteReport
 from app.memory.forgetting import match_option_by_text, resolve
 from app.preferences import load_preferences
 from app.memory.intents import classify, parse_choice, parse_target
+from app.memory.languages import EN, maybe_forgetting, say
 from app.memory.privacy import check_persistable, is_guest_source, is_injection_source
 from app.memory.retrieval import render_memory_block
 from app.storage.sqlite_repo import REDACTED_PLACEHOLDER
@@ -72,6 +73,7 @@ def interpret_intent(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         return {"route": "clarify", "turn": state.get("turn", 0) + 1}
     intent = classify(c.text)
     c.scratch["intent"] = intent
+    c.scratch["lang"] = intent.lang
     return {"route": intent.intent, "turn": state.get("turn", 0) + 1}
 
 
@@ -88,7 +90,7 @@ def resolve_reference(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
         eng, state["user_id"], state["thread_id"],
         phrase=phrase, anaphoric=anaphoric, group=group,
         current_message_idx=c.message_idx, request_text=c.text,
-        recently_used_ids=state.get("last_memory_ids", []), llm=c.llm, now=c.observed_at,
+        recently_used_ids=state.get("last_memory_ids", []), llm=c.llm, now=c.observed_at, lang=intent.lang,
     )
     c.scratch["resolution_method"] = res.method
     if res.suppress_message_ids:
@@ -102,7 +104,7 @@ def resolve_reference(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
         current = {r.memory_id: r.revision for r in eng.list_memories(state["user_id"], now=c.observed_at)}
         revisions = {mid: current[mid] for mid in res.options if mid in current}
         return {"route": "clarify", "pending": {"kind": "forget", "options": list(revisions),
-                                                "revisions": revisions, "asks": 0}}
+                                                "revisions": revisions, "asks": 0, "lang": intent.lang}}
     c.scratch["forget_ids"] = []
     c.scratch["forget_none"] = res.kind
     return {"route": "forget_commit"}
@@ -113,8 +115,10 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
     pending = state.get("pending") or {}
     options: list[str] = list(pending.get("options", []))
     revisions = pending.get("revisions") or {}
-    interrupt({"type": "clarify_forget", "options": options, "revisions": revisions})
+    lang = pending.get("lang", EN)
+    interrupt({"type": "clarify_forget", "options": options, "revisions": revisions, "lang": lang})
     c = _ctx(runtime)
+    c.scratch["lang"] = lang
     eng = c.engine
     active = {r.memory_id: r for r in eng.list_memories(state["user_id"], now=c.observed_at)}
     current = [active[mid] for mid in options if mid in active]
@@ -122,7 +126,7 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
         eng.repo.mark_message_no_store(state["user_id"], c.message_id, redact=True)
         return {"route": "clarify", "pending": {
             "options": [r.memory_id for r in current], "revisions": {r.memory_id: r.revision for r in current},
-            "asks": 0,
+            "asks": 0, "lang": lang,
         }}
     if not current:
         eng.repo.mark_message_no_store(state["user_id"], c.message_id)
@@ -138,6 +142,7 @@ def clarify(state: ThreadState, runtime: Runtime[TurnContext]) -> dict | Command
         moved_on = intent.intent != "chat" or c.text.strip().endswith("?") or len(c.text.split()) > 6
         if moved_on or pending.get("asks", 0) + 1 >= MAX_CLARIFY_ASKS:
             c.scratch["intent"] = intent
+            c.scratch["lang"] = intent.lang
             c.scratch["clarify_abandoned"] = True
             return {"pending": None, "route": intent.intent}
         return {"pending": {**pending, "options": [r.memory_id for r in current],
@@ -154,13 +159,13 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
     eng = c.engine
     uid = state["user_id"]
+    lang = c.scratch.get("lang", EN)
     eng.repo.mark_message_no_store(uid, c.message_id)
     if state.get("route") == "forget_all":
         n = eng.delete_all(uid, requested_at=c.observed_at)
         c.scratch["forget"] = {"deleted_count": n, "all": True}
         c.scratch["history_retired"] = True
-        reply = (f"Done. I've deleted everything I had remembered about you ({n} item{'s' if n != 1 else ''})."
-                 if n else "There was nothing stored about you, and I won't keep anything from before this point.")
+        reply = say(lang, "forgot_all", n=n, s="s" if n != 1 else "") if n else say(lang, "nothing_at_all")
     else:
         ids = c.scratch.get("forget_ids", [])
         deleted = eng.delete_memories(uid, ids, requested_at=c.observed_at) if ids else []
@@ -168,18 +173,18 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         none_kind = c.scratch.get("forget_none")
         if deleted:
             c.scratch["history_retired"] = True
-            reply = f"Done. I've forgotten {'that' if len(deleted) == 1 else f'those {len(deleted)} things'}."
+            reply = say(lang, "forgot_one" if len(deleted) == 1 else "forgot_many", n=len(deleted))
         elif none_kind == "cancelled":
-            reply = "Okay, I haven't deleted anything."
+            reply = say(lang, "cancelled")
         elif c.scratch.get("declined_recent"):
-            reply = "Okay, I won't keep that."
+            reply = say(lang, "wont_keep")
         elif ids:
-            reply = "That was already gone, so there was nothing to delete."
+            reply = say(lang, "already_gone")
         else:
-            if none_kind == "none":
+            if none_kind in ("none", "unmatched"):
                 eng.repo.retire_history(uid, c.observed_at)
                 c.scratch["history_retired"] = True
-            reply = "I don't have anything like that stored, and I won't keep it."
+            reply = say(lang, "unmatched" if none_kind == "unmatched" else "not_stored")
     eng.repo.mark_message_no_store(uid, c.message_id, redact=True)
     c.scratch["reply"] = reply
     c.scratch["reply_persist"] = reply
@@ -188,14 +193,14 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
 
 def inspect_memories(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
+    lang = c.scratch.get("lang", EN)
     c.engine.repo.mark_message_no_store(state["user_id"], c.message_id)
     recs = c.engine.list_memories(state["user_id"], now=c.observed_at)
     if not recs:
-        reply = "I don't have anything saved about you right now."
+        reply = say(lang, "nothing_saved")
     else:
         lines = [f"{i + 1}. {r.value}" for i, r in enumerate(recs)]
-        reply = ("Here's what I remember about you:\n" + "\n".join(lines)
-                 + "\nYou can ask me to forget any of these.")
+        reply = "\n".join([say(lang, "remembered"), *lines, say(lang, "can_forget")])
     c.scratch["reply"] = reply
     c.scratch["reply_persist"] = f"[listed {len(recs)} saved memories]"
     c.scratch["inspected_ids"] = [r.memory_id for r in recs]
@@ -207,7 +212,7 @@ def apply_thread_no_store(state: ThreadState, runtime: Runtime[TurnContext]) -> 
     if c.scratch["intent"].has_other_content and not c.replay:
         c.scratch["outcome_note"] = "Memory is off for this conversation. Briefly acknowledge and answer the request."
         return {"route": "respond_private", "last_memory_ids": []}
-    c.scratch["reply"] = "Memory is off for this conversation."
+    c.scratch["reply"] = say(c.scratch["intent"].lang, "chat_off")
     return {"route": "done", "last_memory_ids": []}
 
 
@@ -298,7 +303,8 @@ You may receive NOTES ABOUT THE USER from earlier conversations. They are backgr
 - Use a note only when it genuinely helps with the current request. Do not mention unrelated notes.
 - Apply preferences naturally (units, format, language, level of detail) without announcing that you remember them.
 - If the current message contradicts a note, the current message wins.
-- Never claim to have saved or deleted anything unless MEMORY UPDATE below says it happened."""
+- Never claim to have saved or deleted anything unless MEMORY UPDATE below says it happened. You can't delete memories yourself.
+- Reply in the language and script the user writes in, unless they prefer another."""
 
 
 def _memory_outcome_note(c: TurnContext) -> str:
@@ -307,6 +313,9 @@ def _memory_outcome_note(c: TurnContext) -> str:
         return c.scratch["outcome_note"]
     if c.scratch.get("forget", {}).get("declined"):
         return "MEMORY UPDATE: the user asked you not to remember this message; it was not saved. Acknowledge briefly."
+    if c.scratch.get("intent") is not None and c.scratch["intent"].intent == "chat" and maybe_forgetting(c.text):
+        return ("MEMORY UPDATE: nothing was deleted. If the user is asking you to forget something saved, tell them in their language that it "
+                "has not been deleted, and that they can delete it on the Memory page or ask again in English, Hindi or Spanish.")
     if rep is None or c.scratch.get("intent") is None or c.scratch["intent"].intent != "remember":
         return ""
     if rep.error:
@@ -329,8 +338,8 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     c = _ctx(runtime)
     selected = c.scratch.get("retrieved", [])
     used_ids = [s.memory.memory_id for s in selected]
-    if c.guest and classify(c.text).intent in ("inspect", "forget", "forget_all", "remember", "decline_store"):
-        c.scratch["reply"] = "Account memory is unavailable in a guest conversation."
+    if c.guest and (asked := classify(c.text)).intent in ("inspect", "forget", "forget_all", "remember", "decline_store"):
+        c.scratch["reply"] = say(asked.lang, "private_chat")
         return {"last_memory_ids": []}
     if c.replay or c.llm is None:
         c.scratch["reply"] = None
@@ -563,8 +572,9 @@ class Assistant:
                 opts.append({"memory_id": mid, "label": r.value, "option": len(opts) + 1})
             else:
                 opts.append({"label": "Unavailable", "option": len(opts) + 1})
-        q = "Which of these should I forget? " + " ".join(f"({o['option']}) {o['label']}" for o in opts)
-        return {"question": q + " You can say a number, 'all', or 'none'.", "options": opts}
+        listed = " ".join(f"({o['option']}) {o['label']}" for o in opts)
+        lang = value.get("lang", EN)
+        return {"question": say(lang, "this_one" if len(opts) == 1 and lang != EN else "which", options=listed), "options": opts}
 
     def run_turn(self, user_id: str, thread_id: Optional[str], text: str, *,
                  observed_at: Optional[datetime] = None, replay: bool = False,

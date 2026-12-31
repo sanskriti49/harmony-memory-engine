@@ -66,7 +66,7 @@ Retain standing preferences (including affirmative follow-ups), current facts, a
 
 Actions: add distinct entities as SEPARATE atomic memories (never merge distinct named services or projects into one list); update transitions (including completed projects/milestones), corrections, or changed state; invalidate ONLY when a plan/goal/fact is cancelled/abandoned/discontinued/untrue without replacement (never for completed durable projects); noop for equivalents; ambiguous for unclear identity. Target update/invalidate/noop by alias, keep scopes separate, and preserve valid scopes on update unless applicability changed.
 
-Keep value and applies_when direct and concise. Use "always" ONLY for communication_preference; set task_ref to the parent active goal slug ONLY when a detail is disclosed specifically for that goal (otherwise ""). Evidence must be a short verbatim span from NEW. Return {"memories":[]} if nothing qualifies."""
+Keep value and applies_when direct and concise. Use "always" ONLY for communication_preference; set task_ref to the parent active goal slug ONLY when a detail is disclosed specifically for that goal (otherwise ""). Write value and applies_when in English whatever language the message is in. Evidence must be a short verbatim span from NEW, in its own language. Return {"memories":[]} if nothing qualifies."""
 
 
 def build_messages(

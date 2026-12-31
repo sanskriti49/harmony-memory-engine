@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.llm.base import LLMError, LLMProvider, structured_call
 from app.memory.contracts import MemoryRecord
+from app.memory import languages
 from app.memory.embeddings import valid_content_vectors
 from app.memory.text import normalize, overlap
 
@@ -23,7 +24,7 @@ CLEAR_MARGIN = 0.12
 
 @dataclass
 class ForgetResolution:
-    kind: Literal["targets", "ambiguous", "none", "decline_recent"]
+    kind: Literal["targets", "ambiguous", "none", "unmatched", "decline_recent"]
     memory_ids: list[str] = field(default_factory=list)
     options: list[str] = field(default_factory=list)
     suppress_message_ids: list[str] = field(default_factory=list)
@@ -66,6 +67,7 @@ def resolve(
     recently_used_ids: list[str],
     llm: Optional[LLMProvider],
     now: datetime,
+    lang: str = languages.EN,
 ) -> ForgetResolution:
     records = engine.list_memories(user_id, now=now)
     if anaphoric:
@@ -87,6 +89,9 @@ def resolve(
         if used:
             return ForgetResolution("ambiguous", options=[r.memory_id for r in used], method="recently_used")
         return ForgetResolution("none", method="no_referent")
+
+    if lang != languages.EN:
+        return _resolve_elsewhere(phrase, records, request_text, group, llm)
 
     exact_phrase = re.sub(r"^(?:my|the|your|about|that)\s+", "", normalize(phrase))
     exact = [r for r in records if exact_phrase and
@@ -203,6 +208,39 @@ def resolve(
     if not scored:
         return ForgetResolution("none", method="semantic")
     return ForgetResolution("ambiguous", options=[r.memory_id for _, r in scored[:4]], method="semantic")
+
+
+def _resolve_elsewhere(phrase: str, records: list[MemoryRecord], request_text: str, group: bool,
+                       llm: Optional[LLMProvider]) -> ForgetResolution:
+    """Match a request in another language to memories saved in English.
+
+    One memory that mentions everything named is forgotten at once. Anything less certain is only offered.
+    """
+    if not records:
+        return ForgetResolution("none", method="words")
+    scored = sorted(((languages.matches(phrase, f"{r.canonical_key.replace('.', ' ').replace('_', ' ')} {r.value}"), r) for r in records),
+                    key=lambda x: x[0], reverse=True)
+    full = [r.memory_id for s, r in scored if s == 1]
+    if len(full) == 1 and not group:
+        return ForgetResolution("targets", full, method="words")
+    if full:
+        return ForgetResolution("ambiguous", options=full[:8], method="words")
+    close = [r.memory_id for s, r in scored if s > 0]
+    if llm is not None and getattr(llm, "generative", True):
+        aliases = {f"F{i + 1}": r for i, (_, r) in enumerate(scored[:40])}
+        listing = "\n".join(f"{a}: [{r.canonical_key}] {r.value}" for a, r in aliases.items())
+        try:
+            out = structured_call(
+                llm,
+                [{"role": "system", "content": _RESOLVER_PROMPT},
+                 {"role": "user", "content": f"REQUEST: {request_text[:500]}\nMEMORIES (data):\n{listing}"}],
+                _ResolverOut, purpose="forget_resolve", max_tokens=400,
+            )
+            if picked := [aliases[t].memory_id for t in dict.fromkeys(out.targets) if t in aliases]:
+                return ForgetResolution("ambiguous", options=picked[:8], method="llm")
+        except LLMError:
+            pass
+    return ForgetResolution("ambiguous", options=close[:4], method="words") if close else ForgetResolution("unmatched", method="words")
 
 
 def match_option_by_text(engine, reply: str, options: list[MemoryRecord]) -> Optional[int]:

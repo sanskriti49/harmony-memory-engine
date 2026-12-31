@@ -49,8 +49,8 @@ function Learned({ learned, app }) {
 function Clarify({ options, onPick, disabled }) {
   return html`<div class="clarify">
     ${options.filter((o) => o.memory_id).map((o) => html`<${Button} kind="outline" key=${o.option} disabled=${disabled} onClick=${() => onPick(String(o.option), readable(o.label))}>${readable(o.label)}<//>`)}
-    <${Button} disabled=${disabled} onClick=${() => onPick("all", "All of them")}>All of them<//>
-    <${Button} disabled=${disabled} onClick=${() => onPick("none", "None of them")}>None<//>
+    ${options.length > 1 && html`<${Button} disabled=${disabled} onClick=${() => onPick("all", "All of them")}>All of them<//>`}
+    <${Button} disabled=${disabled} onClick=${() => onPick("none", options.length > 1 ? "None of them" : "Keep it")}>${options.length > 1 ? "None" : "Keep it"}<//>
   </div>`;
 }
 
@@ -65,7 +65,7 @@ function Message({ m, app, last, onPick }) {
     try { await navigator.clipboard.writeText(m.text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { app.toast("Couldn't copy. Select the text instead."); }
   };
   return html`<div class=${cx("msg msg-bot", m.failed && "is-failed")}>
-    ${m.pending ? html`<p class="working" role="status"><span class="pulse"></span>${m.status || "Thinking"}…</p>` : html`<${Markdown} text=${asking ? "Which of these should I forget?" : m.text} />`}
+    ${m.pending ? html`<p class="working" role="status"><span class="pulse"></span>${m.status || "Thinking"}…</p>` : html`<${Markdown} text=${asking ? m.text.split(" (1) ")[0] : m.text} />`}
     ${asking && html`<${Clarify} options=${m.clarification.options} onPick=${onPick} />`}
     ${m.failed && html`<${Button} kind="outline" onClick=${m.retry}>Try again<//>`}
     <${Learned} learned=${m.learned} app=${app} />

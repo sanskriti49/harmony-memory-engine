@@ -16,6 +16,7 @@ from app.agent.dates import find_date, find_repeat, strip_date
 from app.agent.tools import ToolError, canonical_unit
 from app.llm.base import LLMUsage, ToolTurn
 from app.llm.local_extract import extract_facts, retracts
+from app.memory.languages import EN, say, spoken
 from app.memory.privacy import lexicon_categories
 from app.memory.text import content_stems, is_trivial_ack
 
@@ -95,6 +96,7 @@ class LocalBrain:
 
     def __init__(self, demo: bool = False) -> None:
         self.usage = LLMUsage()
+        self.demo = demo
         self.next_step = ("Try \"Plan my day\", \"What do you remember about me?\" or \"Remind me to call Ana tomorrow\"." if demo
                           else "Connect a language model in Settings and I'll answer this using what I know about you.")
 
@@ -290,6 +292,14 @@ class LocalBrain:
         if results:
             return "\n\n".join(self._describe(name, data, text) for name, data in results)
         update = re.search(r"^MEMORY UPDATE: (.*)$", system, re.M)
+        lang = spoken(text)
+        not_understood = "" if lang == EN else say(lang, "busy" if self.demo else "english_only")
+        if update and not_understood and "nothing was deleted" in update[1]:
+            return say(lang, "unmatched")
+        if update and "nothing was deleted" in update[1]:
+            update = None
+        if update and not_understood and update[1].startswith("0 item") and "sensitive" not in update[1]:
+            return not_understood
         if update:
             return self._describe_update(update[1])
         if "Memory is off for this conversation" in system:
@@ -307,6 +317,8 @@ class LocalBrain:
                     "- keep tasks, do maths, convert units and work out dates\n"
                     "- forget anything when you say \"forget that\"")
         private = lexicon_categories(text)
+        if private and lang != EN:
+            return say(lang, "sensitive")
         if private and not _REQUEST.search(text):
             return (f"Thanks for telling me. I never save {_PRIVATE_NAMES[private[0]]} details, "
                     "so that stays in this conversation only.")
@@ -317,6 +329,8 @@ class LocalBrain:
             return "Noted for this chat. Say \"remember that\" followed by the detail if you'd like me to keep it."
         if facts:
             return self._acknowledge(facts)
+        if not_understood:
+            return not_understood
         if not _REQUEST.search(text):
             return "Okay. If there's something in that you'd like me to keep, say \"remember that\" followed by the detail."
         notes = [re.sub(r"\s*\(when: [^)]*\)$", "", n) for n in self._notes(system)]
