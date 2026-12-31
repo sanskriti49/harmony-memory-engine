@@ -1,6 +1,8 @@
-import { html, useEffect, useLayoutEffect, useRef, useState, Icon, cx, plural, readable, kindOf } from "./lib.js";
+import { html, useEffect, useLayoutEffect, useRef, useState, Icon, KINDS, cx, plural, readable, kindOf } from "./lib.js";
+import { api } from "./api.js";
 import { NameForm } from "./account.js";
 import { Markdown } from "./markdown.js";
+import { modelName } from "./model.js";
 import { Ring } from "./ring.js";
 import { Waiting } from "./tune.js";
 import { Button, Confirm, Dot, IconButton } from "./ui.js";
@@ -117,6 +119,8 @@ function Composer({ app, chat, draft, setDraft, inputRef }) {
       ${!locked || chat.guest ? html`<button type="button" class=${cx("private-toggle", chat.guest && "is-on")} aria-pressed=${chat.guest} disabled=${locked}
         title=${locked ? "This chat can't see or save memories" : "Chat without using or saving memories"} onClick=${() => app.setGuest(!chat.guest)}>
         <${Icon} name="lock" size=${16} /> Private chat</button>` : html`<span></span>`}
+      ${app.model && html`<button type="button" class="model-chip" title="The model that writes the replies. Click to change it." aria-label=${`Language model: ${modelName(app.model)}`} onClick=${() => app.go("settings/model")}>
+        <${Icon} name="chip" size=${15} /><span>${modelName(app.model)}</span></button>`}
       ${chat.busy && chat.messages.at(-1)?.pending ? html`<button type="button" class="send" aria-label="Stop" title="Stop" onClick=${app.stop}><${Icon} name="stop" /></button>`
         : html`<button type="submit" class="send" aria-label="Send" title="Send" disabled=${!draft.trim() || chat.busy}><${Icon} name="send" /></button>`}
     </div>
@@ -162,20 +166,42 @@ function Welcome({ app, setDraft, focus }) {
   </div>`;
 }
 
-function Aside({ app, chat }) {
+/** One thing worth knowing at a time. Answering it in the chat adds a point to the ring. */
+function AskMe({ app, start }) {
+  const gap = app.tune?.gaps[0];
+  const [skipping, setSkipping] = useState(false);
+  if (!gap) return null;
+  const skip = async () => { setSkipping(true); await app.act(() => api.dismiss(app.user.id, gap.id)); setSkipping(false); };
+  return html`<section class="ask-me" key=${gap.id}><h2>Help me know you</h2><p>${gap.question}</p>
+    <div class="row"><${Button} kind="outline" onClick=${() => start(app.prefs.learning === "explicit" && !/^Remember/.test(gap.starter) ? `Remember that ${gap.starter.replace(/^(?!I\b)./, (c) => c.toLowerCase())}` : gap.starter)}>Answer<//>
+      <${Button} disabled=${skipping} onClick=${skip}>Skip<//></div></section>`;
+}
+
+const PEEK = 5;
+
+function Aside({ app, chat, start }) {
+  const [picked, setPicked] = useState(null);
   const turn = [...chat.messages].reverse().find((m) => m.role === "bot");
   const recalled = turn?.recalled || [];
-  const lit = recalled.length ? new Map(recalled.map((r) => [r.memory_id, Math.max(0.15, Math.min(1, r.score || 0.3))])) : null;
+  useEffect(() => { setPicked(null); }, [turn?.id, recalled.length]);
+  const kinds = chat.guest ? [] : Object.keys(KINDS).map((k) => [k, app.map.memories.filter((m) => kindOf(m.kind) === KINDS[k])]).filter(([, list]) => list.length);
+  const peek = kinds.find(([k]) => k === picked)?.[1];
+  const lit = peek ? new Map(peek.map((m) => [m.memory_id, 0.3]))
+    : recalled.length ? new Map(recalled.map((r) => [r.memory_id, Math.max(0.15, Math.min(1, r.score || 0.3))])) : null;
+  const list = (items) => html`<ul class="recalled">${items.map((r) => html`<li key=${r.memory_id}><button type="button" onClick=${() => app.openMemory(r.memory_id)}>
+    <${Dot} kind=${r.kind} /><span>${readable(r.value)}${r.reasons && html`<small>${REASONS[r.reasons[0]] || kindOf(r.kind).one}</small>`}</span></button></li>`)}</ul>`;
   return html`<aside class="aside" aria-label="Memory in this chat">
     <${Ring} compact memories=${chat.guest ? [] : app.map.memories} links=${lit ? [] : app.map.links} lit=${lit}
       onSelect=${(id) => app.openMemory(id)}
-      caption=${chat.guest ? html`<strong>Private</strong><span>memory is off</span>` : lit ? html`<b>${recalled.length}</b><span>recalled</span>` : null} />
+      caption=${chat.guest ? html`<strong>Private</strong><span>memory is off</span>` : peek ? html`<b>${peek.length}</b><span>${KINDS[picked].label}</span>` : lit ? html`<b>${recalled.length}</b><span>recalled</span>` : null} />
     ${chat.guest ? html`<p class="muted">This chat can't see your memories, and nothing in it will be saved.</p>`
-      : recalled.length ? html`<h2>Brought to mind</h2>
-        <ul class="recalled">${recalled.map((r) => html`<li key=${r.memory_id}><button type="button" onClick=${() => app.openMemory(r.memory_id)}>
-          <${Dot} kind=${r.kind} /><span>${readable(r.value)}<small>${REASONS[r.reasons?.[0]] || kindOf(r.kind).one}</small></span></button></li>`)}</ul>`
-      : app.map.memories.length ? html`<p class="muted">When a memory helps with a reply, it lights up here.</p>`
-      : html`<p class="muted">Each thing I learn becomes a point on this ring.</p>`}
+      : html`
+        ${kinds.length > 0 && html`<div class="legend" role="group" aria-label="Show one kind of memory">${kinds.map(([k, items]) => html`<button type="button" key=${k} aria-pressed=${picked === k} class=${cx(picked === k && "is-on")}
+          onClick=${() => setPicked(picked === k ? null : k)}><${Dot} kind=${k} />${KINDS[k].label} <span class="muted">${items.length}</span></button>`)}</div>`}
+        ${peek ? html`${list(peek.slice(0, PEEK))}${peek.length > PEEK && html`<button type="button" class="text-btn" onClick=${() => app.go("memory")}>See all ${peek.length}</button>`}`
+          : recalled.length ? html`<h2>Brought to mind</h2>${list(recalled)}`
+          : html`<p class="muted">${kinds.length ? "When a memory helps with a reply, it lights up here." : "Each thing I learn becomes a point on this ring."}</p>`}
+        ${chat.saving && html`<${AskMe} app=${app} start=${start} />`}`}
   </aside>`;
 }
 
@@ -193,6 +219,8 @@ export function ChatView({ app }) {
     el.focus();
     el.setSelectionRange(blank ? blank.index : end, blank ? blank.index + blank[0].length : end);
   });
+  /** Begin a message for the person to finish, after anything they have already typed. */
+  const start = (text) => { setDraft((d) => (d.trim() ? `${d.trimEnd()}\n${text}` : text)); focus(); };
   const composer = html`<${Composer} app=${app} chat=${chat} draft=${draft} setDraft=${setDraft} inputRef=${input} />`;
   return html`<div class=${cx("chat", !count && "is-new")}>
     <section class="chat-main" aria-label="Conversation">
@@ -208,7 +236,7 @@ export function ChatView({ app }) {
       </div>
       ${composer}
     </section>
-    ${count > 0 && html`<${Aside} app=${app} chat=${chat} />`}
+    ${count > 0 && html`<${Aside} app=${app} chat=${chat} start=${start} />`}
     ${confirmStop && html`<${Confirm} title="Make this chat off the record?" action="Make off the record"
       body="Nothing more will be saved from it, and anything already learned here will be forgotten, including tasks added in this chat."
       onConfirm=${app.stopSaving} onClose=${() => setConfirmStop(false)} />`}

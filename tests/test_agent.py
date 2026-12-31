@@ -242,6 +242,14 @@ def test_curator_proposes_but_never_changes_anything(svc):
     assert [(r.memory_id, r.revision) for r in svc.repo.list_memories("u")] == before
 
 
+def test_only_what_is_still_unknown_is_asked(svc):
+    asked = lambda: {g["id"] for g in Curator(svc.engine).run("u", datetime.now(timezone.utc))["gaps"]}  # noqa: E731
+    assert {"work", "likes", "people", "date"} <= asked()
+    manual.add_memory(svc.engine, "u", "Is a 4th-year student at a university", kind="fact")
+    manual.add_memory(svc.engine, "u", "Likes masala chai", kind="preference")
+    assert not {"work", "likes"} & asked() and {"people", "date"} <= asked()
+
+
 class Reviewer:
     generative = True
 

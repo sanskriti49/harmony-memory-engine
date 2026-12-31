@@ -1,7 +1,6 @@
 import { html, useState, Icon, cx, dayLabel, daysFromToday, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
 import { Brand } from "./logo.js";
-import { modelName } from "./model.js";
 import { Button, Confirm, IconButton, Menu } from "./ui.js";
 
 export const PAGES = {
@@ -71,6 +70,7 @@ export function Sidebar({ app }) {
   const counts = { memory: app.map.memories.length, tasks: app.tasks.filter((t) => t.status === "open").length,
     tune: (app.tune?.suggestions.length || 0) + (app.tune?.waiting.length || 0) };
   const pages = prefs.nav_order.filter((id) => !prefs.nav_hidden.includes(id));
+  const under = app.accounts && !app.account ? "Not saved. Sign in to keep it" : app.account && app.account.username !== app.displayName ? `Signed in as ${app.account.username}` : "";
   const others = app.profiles.filter((p) => p !== app.user.name);
   return html`<nav class="sidebar" aria-label="Main" style=${{ "--side-width": `${width}px` }}>
     <div class="side-head"><a class="brand" href="#home" aria-label="Home page"><${Brand} name=${prefs.assistant_name} /></a>
@@ -88,7 +88,7 @@ export function Sidebar({ app }) {
       { label: "Language model", icon: "chip", run: () => app.go("settings/model") },
       { label: "All settings", icon: "settings", run: () => app.go("settings") },
       ...(app.account ? [{ label: "Sign out", icon: "leave", run: app.signOut }] : []),
-    ]}><span class="avatar" aria-hidden="true">${app.displayName.slice(0, 1).toUpperCase()}</span><span class="side-label account-name">${app.displayName}<small>${app.accounts && !app.account ? "Not saved. Sign in to keep it" : modelName(app.model)}</small></span><//>
+    ]}><span class="avatar" aria-hidden="true">${app.displayName.slice(0, 1).toUpperCase()}</span><span class="side-label account-name">${app.displayName}${under && html`<small>${under}</small>`}</span><//>
     ${!collapsed && html`<${Resizer} width=${width} setWidth=${setWidth} />`}
   </nav>`;
 }
