@@ -1,7 +1,7 @@
 {
  "provider": "offline",
  "model": "scripted latency control",
- "git_commit": "33cbf9daf047212be239057cff7c446e6cbbb65f",
+ "git_commit": "93e8c37df4c4743cac69a1ab29ced59bc1661cc2",
  "git_dirty": false,
  "run_at": "2026-12-09T12:55:41.959081+00:00",
  "latency": {

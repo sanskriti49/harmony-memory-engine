@@ -1,5 +1,5 @@
 {
-  "git_commit": "8e6d6d44d9c9bdbc0ae01a1c983593ce19d54ce7",
+  "git_commit": "6f7baec10c3f4c054beb483515797ba28d9a32b3",
   "embedding_model": "all-MiniLM-L6-v2",
   "dataset_no_learning": {
     "per_conversation": [

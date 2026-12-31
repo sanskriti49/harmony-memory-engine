@@ -59,7 +59,7 @@ The offline demo creates a temporary database per browser session. Switching pro
 
 ## Validation and previous failures
 
-The original tree at `694725e` passed 92 tests after installing the declared dependencies in a clean environment. The revised suite has 121 passing tests, including independent lifecycle, privacy, guest, transport, budget, migration, and API regressions. Tests use scripted responses and mock HTTP. The supplied JSONL and the tracked replay copy have the same SHA-256.
+The original tree at `d005403` passed 92 tests after installing the declared dependencies in a clean environment. The revised suite has 121 passing tests, including independent lifecycle, privacy, guest, transport, budget, migration, and API regressions. Tests use scripted responses and mock HTTP. The supplied JSONL and the tracked replay copy have the same SHA-256.
 
 | Historical observation | Evidence and correction |
 |---|---|
@@ -70,7 +70,7 @@ The original tree at `694725e` passed 92 tests after installing the declared dep
 
 ### Approved Groq pilot
 
-The [partial report](../evaluation/reports/eval_pilot_20261209T045452.md) used `8eb60dd` and the frozen [six-scenario plan](../evaluation/annotations/pilot.json). The runner sent four requests to `openai/gpt-oss-20b`, with zero retries. Three extraction requests returned HTTP 400, and one response returned 201 input and 238 output tokens in 543 ms round-trip. Usage for HTTP 400 responses was unavailable. Conservative reservations brought the output budget to 3,838 of 4,000, so the runner refused the next request and terminated before the 120B leg. Response-path elapsed time includes intentionally imposed pacing.
+The [partial report](../evaluation/reports/eval_pilot_20261209T045452.md) used `66373f3` and the frozen [six-scenario plan](../evaluation/annotations/pilot.json). The runner sent four requests to `openai/gpt-oss-20b`, with zero retries. Three extraction requests returned HTTP 400, and one response returned 201 input and 238 output tokens in 543 ms round-trip. Usage for HTTP 400 responses was unavailable. Conservative reservations brought the output budget to 3,838 of 4,000, so the runner refused the next request and terminated before the 120B leg. Response-path elapsed time includes intentionally imposed pacing.
 
 | Scenario | Outcome |
 |---|---|
@@ -85,7 +85,7 @@ Structured extraction succeeded on 0 of 3 submitted requests. The two completed 
 
 ### Latency and cost
 
-The [final local benchmark](../evaluation/reports/eval_latency_20261209T050042.md) tested clean commit `25192f5`. It measured warm MiniLM retrieval, the full local chat path with a scripted response and enqueued jobs, a local forgetting turn, and a separately drained scripted extraction pipeline. SQLite vector decoding dominated the slow initial run. Packing existing and new vectors as binary preserved revisions and brought the 200-memory chat p95 from 448 to 175 ms in this workload.
+The [final local benchmark](../evaluation/reports/eval_latency_20261209T050042.md) tested clean commit `24eed73`. It measured warm MiniLM retrieval, the full local chat path with a scripted response and enqueued jobs, a local forgetting turn, and a separately drained scripted extraction pipeline. SQLite vector decoding dominated the slow initial run. Packing existing and new vectors as binary preserved revisions and brought the 200-memory chat p95 from 448 to 175 ms in this workload.
 
 | Memories per user | Retrieval p95 | Local chat overhead p95 | Forgetting p95 |
 |---:|---:|---:|---:|
@@ -113,7 +113,7 @@ After separate approval, run the same pilot by substituting one approved provide
 | `gemini` `gemini-3.6-flash` / `gemini-3.8-flash` | About 12,000 in / 2,000 out | $0.030 through Dec 31, 2026 ($0.75/1M in, $3.75/1M out) |
 | `groq` `qwen/qwen3.8-27b` (preview) | About 10,000 in / 2,000 out | $0.032 |
 
-Text inference is documented on the providers' free tiers, subject to account availability and limits. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD for the listed models on Free. Gemini quota is shown per account in AI Studio. The full `gemini-3.5-flash-lite` evaluation (`--part all`) has been executed on commit `c754288` (`evaluation/reports/eval_all_20261209T053941.*`); no Qwen evaluation has been run. [Gemini compatibility](https://ai.google.dev/gemini-api/docs/openai) · [Gemini models](https://ai.google.dev/gemini-api/docs/models) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Gemini limits](https://ai.google.dev/gemini-api/docs/rate-limits) · [Groq limits](https://console.groq.com/docs/rate-limits) · [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
+Text inference is documented on the providers' free tiers, subject to account availability and limits. Groq publishes 30 RPM, 1,000 RPD, 8,000 TPM, and 200,000 TPD for the listed models on Free. Gemini quota is shown per account in AI Studio. The full `gemini-3.5-flash-lite` evaluation (`--part all`) has been executed on commit `bf2bc67` (`evaluation/reports/eval_all_20261209T053941.*`); no Qwen evaluation has been run. [Gemini compatibility](https://ai.google.dev/gemini-api/docs/openai) · [Gemini models](https://ai.google.dev/gemini-api/docs/models) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Gemini limits](https://ai.google.dev/gemini-api/docs/rate-limits) · [Groq limits](https://console.groq.com/docs/rate-limits) · [Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
 
 ### Gemini integration, full evaluation & Streamlit UI
 
@@ -125,7 +125,7 @@ Text inference is documented on the providers' free tiers, subject to account av
   - Error parsing captures sanitized provider status/messages (`last_error_detail`, secrets masked) across Gemini list-wrapped (`[{"error": ...}]`) and dict (`{"error": ...}`) payloads.
   - `Settings` accepts `GEMINI_API_KEY` and `GOOGLE_API_KEY` from `.env`, with Gemini-specific keys taking precedence over leftover generic `LLM_API_KEY` values.
   - Bumped `max_tokens` headroom for `adjudicate` (300 → 500) and `forget_resolve` (200 → 400) because Gemini `max_tokens` (`maxOutputTokens`) bounds thinking + output tokens combined.
-- **Full Gemini evaluation (`--part all`, `c754288`, [eval_all_20261209T053941.md](../evaluation/reports/eval_all_20261209T053941.md))**:
+- **Full Gemini evaluation (`--part all`, `bf2bc67`, [eval_all_20261209T053941.md](../evaluation/reports/eval_all_20261209T053941.md))**:
   - **Budget & usage**: **85/135** requests, **49,022** actual input tokens, **9,161** actual output tokens (0 unsettled, 0 unknown usage, 0 errors, 0 retries, `stop_reason: null`; ~$0.0376 paid equivalent, $0.00 on Free Tier).
   - **Dataset (30 conversations, 6 users)**: `must` **12/13**, `must_not` **16/18**, `should` **5/6**, `should_not` **0/1**, retrieval `expect_any` **5/7**, `expect_none` **4/4**, **0 sensitive leaks**. Failures: model extracted `"looking for coworking spaces"` in `c19` (tripping `c25` `looking for` regex) and missed `c06` bullet preference; `u3` `c27` wrote `"normal level rather than simplified"` (tripping `simplif` regex); `c12` and `c24` retrieval missed (`MiniLM`/domain threshold).
   - **Synthetic (25 scenarios)**: **22/25** passed, **0 sensitive leaks**, `cross_user_isolation` passed. Failures: `projects_and_status` (model updated wrong project alias `E1` instead of `E2`), `implicit_pref_paraphrase` (retrieval missed flour → baking/grams despite valid extraction), `irrelevant_rejection` (retrieval missed `"where I live"` → `"Lives in Lisbon"`).
@@ -140,7 +140,7 @@ Text inference is documented on the providers' free tiers, subject to account av
 
 ## Git and submission records
 
-Merge `cc25de4` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `63da600`, and `main` merges the full generalization, audit, UI, and cleanup history via `--no-ff` without squashing. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`.
+Merge `f397e89` preserves both original histories. Antigravity `a400b86` is identical in tree to the Claude import `65f8a2a`, and `main` merges the full generalization, audit, UI, and cleanup history via `--no-ff` without squashing. Verified repository bundles live outside the checkout in `C:\Users\sansk\Downloads\harmony-git-backup-20261209-102209`.
 
 All three Harmony Codex JSONL files (`2` from December 9 and `1` from December 11) are archived in `sessions/codex/` and verified SHA-256 identical against their sources in `~/.codex/sessions/` with zero leaked API keys or passwords.
 
@@ -153,13 +153,13 @@ Confirm GitHub repository visibility remains **Private** and grant reviewer acce
 
 ## Corrective pass (mutation safety, retrieval, forgetting, latency & cost)
 
-- **Targeted fixes (`5a1ed71`, `e40646f`, `c54db7e`)**:
+- **Targeted fixes (`8a428fd`, `052e528`, `0be0c2e`)**:
   - **Mutation target guard (`app/memory/reconcile.py`)**: Added `_verify_mutation_target` to reject cross-entity (`inconsistent_target`), sibling-project, cross-dimension unit/coding-scope, and tied-entity (`ambiguous_target`) mutations before database commit, plus `one_time_search` filtering on proposal evidence/value so transient venue/recommendation asks do not become standing facts.
   - **Contextual retrieval (`app/memory/retrieval.py`)**: Expanded domain and general intent matching in `_applicability` for current residence (`travel_local`), baking measurements (`food` without body-weight terms -> `weight`/`volume`), active business context (`business`), and writing projects (`writing`, gated against general book-reading recommendations) without hardcoding cities, businesses, or titles or lowering `RELEVANCE_THRESHOLD` (`0.40`).
   - **Scoped forgetting & formation (`app/memory/forgetting.py`, `app/memory/extraction.py`)**: Included exact-match records and `source_conversation_id` siblings in LLM-scored forget candidates so task-scoped disclosures (e.g., job-search portfolio details) delete together while unrelated background (e.g., `career.experience`) is retained; updated extraction instructions to mark multi-week/month goals persistent, retain affirmative follow-up formatting preferences, skip transient searches, and state updated preferences positively without quoting discarded opposites. Preserved all frozen evaluation files untouched; verified `c27` (`u3`) in `eval_all_20261209T053941.md` failed `must_not` regex `simplif` only because Gemini wrote `"The account owner prefers explanations at a normal level rather than simplified."`
-- **Isolated latency profiling & optimization (`c54db7e`)**:
-  - Re-running `--part latency` in isolation at `eff00fd` (`eval_latency_20261209T054635.*`, `104.1 / 113.1 / 194.1 ms` p95 at `n=10/50/200`) confirmed `eval_all`'s `503.7 / 886.3 ms` spike came from concurrent browser-test CPU contention. Moving `PRAGMA journal_mode = WAL;` to `_init_schema()` (`5a1ed71`) had a neutral effect, while post-`5a1ed71` profiling (`e40646f`, `eval_latency_20261209T060451.*`) showed `n=10` and `n=200` exceeding `300 ms` (`634.3 / 206.0 / 307.9 ms`).
-  - `cProfile` across 20 turns at `n=200` pinned the Python/NumPy bottlenecks in `retrieval.py` (`32,000` uncompiled `re.search` / `36,000` `re._compile` calls in `_applicability`, `12,040` separate `np.asarray` dispatches, double `content_stems(q)`, quadratic `Selected.__eq__` checks) alongside SQLite per-turn connection/row overhead. Precompiling regexes, hoisting `_QueryContext` and query stems, batching `C_mat @ qv.T` / `A_mat @ qv.T`, and using ID-based dedup (`c54db7e`, `eval_latency_20261209T061336.*`) brought isolated warm chat overhead p95 to `119.8 ms` (`n=10`), `145.2 ms` (`n=50`), and `151.7 ms` (`n=200`, `p99 = 245.3 ms`), with warm retrieval p95 = `25.3 / 110.5 / 127.0 ms`.
+- **Isolated latency profiling & optimization (`0be0c2e`)**:
+  - Re-running `--part latency` in isolation at `93ef7e3` (`eval_latency_20261209T054635.*`, `104.1 / 113.1 / 194.1 ms` p95 at `n=10/50/200`) confirmed `eval_all`'s `503.7 / 886.3 ms` spike came from concurrent browser-test CPU contention. Moving `PRAGMA journal_mode = WAL;` to `_init_schema()` (`8a428fd`) had a neutral effect, while post-`8a428fd` profiling (`052e528`, `eval_latency_20261209T060451.*`) showed `n=10` and `n=200` exceeding `300 ms` (`634.3 / 206.0 / 307.9 ms`).
+  - `cProfile` across 20 turns at `n=200` pinned the Python/NumPy bottlenecks in `retrieval.py` (`32,000` uncompiled `re.search` / `36,000` `re._compile` calls in `_applicability`, `12,040` separate `np.asarray` dispatches, double `content_stems(q)`, quadratic `Selected.__eq__` checks) alongside SQLite per-turn connection/row overhead. Precompiling regexes, hoisting `_QueryContext` and query stems, batching `C_mat @ qv.T` / `A_mat @ qv.T`, and using ID-based dedup (`0be0c2e`, `eval_latency_20261209T061336.*`) brought isolated warm chat overhead p95 to `119.8 ms` (`n=10`), `145.2 ms` (`n=50`), and `151.7 ms` (`n=200`, `p99 = 245.3 ms`), with warm retrieval p95 = `25.3 / 110.5 / 127.0 ms`.
 - **Recalculated Gemini monthly cost (`gemini-3.5-flash-lite`)**:
   - Measured across `eval_all_20261209T053941.md`: `84` extractions totaling `48,851` input (`581.6` avg/call) and `9,150` output (`108.9` avg/call, incl. thinking) across `61` dataset user messages (`26.2%` skipped pre-LLM). At published paid pricing (`$0.30 / 1M` input, `$2.50 / 1M` output) and `20` conversations × `3` user messages (`60` turns/user/month), uncached memory cost is `$0.0207 / user / month` at the measured `26.2%` skip rate (`44` extractions + `3,600` memory-block input tokens), or `$0.0243 / user / month` conservatively at `13%` skip (`52` extractions; `$0.0295` at max `350`-token prompt budget). Free Tier stays `$0` within quota; uncached paid usage sits slightly above the `$0.02` target unless output/thinking tokens or uncached prompt tokens decrease.
 - **Bounded real-model regression readiness**:

@@ -4,7 +4,7 @@
 
 The take-home requires learning durable user information, retrieving relevant information across conversations, letting users inspect and forget it, and updating it when it changes. The take-home quotes a 300 ms reply overhead budget and a $0.02/user/month cost goal at one million users. It does not specify a percentile, request pattern or cost allocation. This pass uses chat-path p95 as the engineering criterion and reports incremental API cost separately from infrastructure and ordinary chat generation. The selected privacy policy excludes personal health, finances, religion and child information, plus credentials and secrets.
 
-The 30 attached conversations and tracked replay copy share SHA-256 `8c78c04001b7afafa64132c6cd055d80694dbae59f25c58665066bccc503c4bd`. The baseline branch point is `8e6d6d4`. The original checkout was on `main` at `100500c`, a subsequent README-only commit. The branch starts at the exact requested baseline. Supplied conversations, annotation files, benchmark code, historic reports and tracked session records are unchanged.
+The 30 attached conversations and tracked replay copy share SHA-256 `8c78c04001b7afafa64132c6cd055d80694dbae59f25c58665066bccc503c4bd`. The baseline branch point is `6f7baec`. The original checkout was on `main` at `dd232bb`, a subsequent README-only commit. The branch starts at the exact requested baseline. Supplied conversations, annotation files, benchmark code, historic reports and tracked session records are unchanged.
 
 ## Independent audit
 
@@ -35,7 +35,7 @@ The 30 attached conversations and tracked replay copy share SHA-256 `8c78c04001b
 
 ## Offline validation
 
-The baseline ran 134 tests with one LangGraph warning. The development and challenge definitions were committed before production changes at `cce4aec`. Development calibration used MiniLM score probes and real embeddings. The frozen challenge is independently authored and was reserved for the final run. It is not the company's hidden evaluation.
+The baseline ran 134 tests with one LangGraph warning. The development and challenge definitions were committed before production changes at `babb348`. Development calibration used MiniLM score probes and real embeddings. The frozen challenge is independently authored and was reserved for the final run. It is not the company's hidden evaluation.
 
 The two corrective retrieval tests retain their original outcome assertions and use MiniLM with declared scopes. The earlier hash-only fixtures could not represent paraphrases with no shared words. The existing forget test now declares the dependent artifact's task scope. The direct test for the removed domain vocabulary was replaced with a measurement boundary test. Legacy rows without scope are measured separately through frozen historical snapshots. The supplied conversations and benchmark logic were untouched.
 
@@ -58,7 +58,7 @@ The two corrective retrieval tests retain their original outcome assertions and 
 - **Exact new-scope probes.** With cached MiniLM, the development and challenge queries selected all **4/4** annotated contextual memories and no other scoped records across the four positive and three contextual negative probes. This gives scoped precision and recall of **4/4** on these labelled probes. The explicit formatting override worked **1/1** at selection and the different account retrieved **0** notes. Answer adherence beyond the scripted response remains unverified.
 - **Mutation and forgetting.** The two wrong-update development probes left their target records intact, and the valid update was accepted. Same-thread and cross-thread deletion, expiry, stale replay, and user isolation passed. Linked artifacts were removed and independent facts remained. A separate misleading group proposal covering an independent project required clarification, retaining both records. The same frozen challenge also reproduced an unrelated deletion on the baseline when the resolver selected a sibling. The corrective run retained the sibling.
 
-The unchanged [Gemini report](eval_all_20261209T053941.md) tested `c754288`, before this work and before the original corrective pass. It records 12/13 retained musts, 16/18 must-not checks, 5/7 positive and 4/4 negative retrieval checks, 22/25 synthetic scenarios, and zero policy-pattern hits in final memory. These are historical measurements. The isolated historical latency report tested `c54db7e`, whose production code matches the corrective baseline. The 119.8/145.2/151.7 ms chat p95, 245.3 ms chat p99 at 200 and 18.25 s cold load agree with its saved JSON.
+The unchanged [Gemini report](eval_all_20261209T053941.md) tested `bf2bc67`, before this work and before the original corrective pass. It records 12/13 retained musts, 16/18 must-not checks, 5/7 positive and 4/4 negative retrieval checks, 22/25 synthetic scenarios, and zero policy-pattern hits in final memory. These are historical measurements. The isolated historical latency report tested `0be0c2e`, whose production code matches the corrective baseline. The 119.8/145.2/151.7 ms chat p95, 245.3 ms chat p99 at 200 and 18.25 s cold load agree with its saved JSON.
 
 The raw before/after control results are saved with per-check evidence. [Baseline replay](generalization_replay_baseline.json) · [Corrective replay](generalization_replay_corrective.json)
 
@@ -83,7 +83,7 @@ Each cell gives p50 / p95 / p99 in milliseconds. The two revisions were run with
 
 Cached-model cold process initialization took **21.23 / 32.95 s** for the two baseline runs and **32.50 / 31.95 s** for the two corrective runs. Wide variance at 10 memories makes the late baseline the useful local comparison. The worst corrective chat p95 was **270.3 ms**. The corrective background reconcile stage took about **3.6 ms p95** with the new validation and per-batch duplicate index, compared with **0.17–0.18 ms**. The full background pipeline p95 was about **153–154 ms**, with baseline runs spanning **155–229 ms**. These results gave no reason to change connection management.
 
-The first corrective result records a tracked edit in the offline replay runner. Production and benchmark code were committed. The clean second result includes the runner-only commit `c1a2cde`. [Baseline 1](generalization_benchmark_baseline_1.json) · [Baseline 2](generalization_benchmark_baseline_2.json) · [Corrective 1](generalization_benchmark_corrective_1.json) · [Corrective 2](generalization_benchmark_corrective_2.json)
+The first corrective result records a tracked edit in the offline replay runner. Production and benchmark code were committed. The clean second result includes the runner-only commit `b8aad0f`. [Baseline 1](generalization_benchmark_baseline_1.json) · [Baseline 2](generalization_benchmark_baseline_2.json) · [Corrective 1](generalization_benchmark_corrective_1.json) · [Corrective 2](generalization_benchmark_corrective_2.json)
 
 The benchmark uses 100 warm retrieval samples and 40 chat samples per memory count, a scripted response and a paused background worker. These samples measure local synchronous memory overhead and queueing. They leave endpoint/provider latency, synchronous explicit remember, live resolver latency, load at one million users, and first-request model startup unmeasured.
 
@@ -113,4 +113,4 @@ Proposed single-run ceilings are 44 requests, 55,000 input tokens and 12,000 out
 
 ## Revision and handoff
 
-Branch `codex/harmony-generalization`, baseline `8e6d6d4`, frozen test definitions `cce4aec`, implementation `4b2f47a`. The implementation and offline tooling span 16 files (+945/-402) from the baseline through the runner commit. The offline runner and validation reports are separate commits. No push or merge was performed. Existing session files remain intact. The active Codex rollout continues to append until this chat completes and must be exported in full for submission.
+Branch `codex/harmony-generalization`, baseline `6f7baec`, frozen test definitions `babb348`, implementation `bd377f3`. The implementation and offline tooling span 16 files (+945/-402) from the baseline through the runner commit. The offline runner and validation reports are separate commits. No push or merge was performed. Existing session files remain intact. The active Codex rollout continues to append until this chat completes and must be exported in full for submission.
