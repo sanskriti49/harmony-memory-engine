@@ -8,6 +8,10 @@ services:
     envVars:
       - key: DEMO_MODE
         value: "true"
+      # Optional. The free plan loses its files whenever it sleeps, so accounts need a database elsewhere.
+      # Paste a free Postgres address (from neon.com, say) to turn them on.
+      - key: DATABASE_URL
+        sync: false
       # Open-ended replies. Without a working key the demo uses the built-in engine.
       - key: LLM_PROVIDER
         value: gemini

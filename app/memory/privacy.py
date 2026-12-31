@@ -100,9 +100,14 @@ class PolicyDecision:
     reason: str = "ok"
 
 
+# "Name is Christian" or "My name is Faith" says what someone is called, not what they believe.
+_NAMED = re.compile(r"\bname is\b", re.IGNORECASE)
+
+
 def lexicon_categories(text: str) -> list[str]:
     plain = unicodedata.normalize("NFKC", text or "")
     plain = "".join(ch for ch in plain if unicodedata.category(ch) != "Cf")
+    plain = _NAMED.sub("name:", plain)
     return [cat for cat, rx in _COMPILED.items() if rx.search(plain)]
 
 

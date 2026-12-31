@@ -43,6 +43,7 @@ GAPS = [
 
 
 class CuratorState(TypedDict, total=False):
+    user_id: str
     now: datetime
     records: list[MemoryRecord]
     expired: list[MemoryRecord]
@@ -111,7 +112,7 @@ class Curator:
     def run(self, user_id: str, now: datetime) -> dict[str, Any]:
         everything = self.engine.repo.list_memories(user_id, include_expired=True)
         records = [r for r in everything if r.expires_at is None or r.expires_at > now]
-        state = self.graph.invoke({"now": now, "records": records, "expired": [r for r in everything if r not in records]})
+        state = self.graph.invoke({"user_id": user_id, "now": now, "records": records, "expired": [r for r in everything if r not in records]})
         dismissed = self.engine.repo.dismissed_suggestions(user_id)
         haystack = [f"{r.canonical_key} {r.category} {r.value}" for r in records]
         gaps = [{"id": gap, "question": question, "starter": starter} for gap, pattern, question, starter in GAPS
@@ -133,23 +134,33 @@ class Curator:
                 elif score >= DUPLICATE_MIN:
                     pairs.append(("duplicate", a, b, score))
         pairs.sort(key=lambda p: (p[0] != "conflict", -p[3]))
+        if not pairs:
+            self.engine.verdicts.pop(state["user_id"], None)
         return {"pairs": pairs, "merged": {}}
 
     def _review(self, state: CuratorState) -> dict:
-        """Let the model confirm each pair and draft merges. Its wording is used only if it adds nothing new."""
-        batch = state["pairs"][:MAX_REVIEWED]
-        listing = "\n".join(f"{n}. A: {a.value}\n   B: {b.value}" for n, (_, a, b, _) in enumerate(batch, 1))
-        try:
-            out = structured_call(self.llm, [{"role": "system", "content": REVIEW_PROMPT},
-                                             {"role": "user", "content": f"PAIRS (data):\n{listing}"}],
-                                  Verdicts, purpose="curate", max_tokens=700, model=self.model)
-        except LLMError:
-            log.warning("curator review unavailable; using similarity only")
-            return {}
-        verdicts = {v.pair: v for v in out.verdicts}
+        """Let the model confirm each pair and draft merges. Its wording is used only if it adds nothing new.
+
+        An answer holds until either memory changes, so a pair is only ever sent to the same model once.
+        """
+        model = f"{getattr(self.llm, 'name', '')}/{self.model or getattr(self.llm, 'model', '')}"
+        batch = [(pair, (model, *((r.memory_id, r.revision) for r in pair[1:3]))) for pair in state["pairs"][:MAX_REVIEWED]]
+        before = self.engine.verdicts.get(state["user_id"], {})
+        known = {key: before[key] for _, key in batch if key in before}
+        asked = [(pair, key) for pair, key in batch if key not in known]
+        if asked:
+            listing = "\n".join(f"{n}. A: {a.value}\n   B: {b.value}" for n, ((_, a, b, _), _key) in enumerate(asked, 1))
+            try:
+                out = structured_call(self.llm, [{"role": "system", "content": REVIEW_PROMPT},
+                                                 {"role": "user", "content": f"PAIRS (data):\n{listing}"}],
+                                      Verdicts, purpose="curate", max_tokens=700, model=self.model)
+                known |= {asked[v.pair - 1][1]: v for v in out.verdicts if 1 <= v.pair <= len(asked)}
+            except LLMError:
+                log.warning("curator review unavailable; using similarity only")
+        self.engine.verdicts[state["user_id"]] = known
         pairs, merged = [], {}
-        for n, (kind, a, b, score) in enumerate(batch, 1):
-            verdict = verdicts.get(n)
+        for (kind, a, b, score), key in batch:
+            verdict = known.get(key)
             if verdict is None:
                 pairs.append((kind, a, b, score))
                 continue

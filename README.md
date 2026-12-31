@@ -55,7 +55,7 @@ Try this:
 
 ## Put a demo online
 
-The Docker image starts as a public demo that is safe to share. Each visitor gets a separate workspace with sample data, nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts. It needs no password or paid plan.
+The Docker image starts as a public demo that is safe to share. Each visitor gets a separate, empty workspace and is asked what to be called. They can add sample data to look around with, and clear it again in one click. Nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts, unless you add [accounts](#accounts). It needs no password or paid plan.
 
 **Render (free):** sign in at [render.com](https://render.com) with GitHub, choose **New > Blueprint**, pick this repository, paste a free [Gemini API key](https://aistudio.google.com/apikey) when asked for `GEMINI_API_KEY`, and select **Apply**. `render.yaml` holds the other settings. The key gives visitors open-ended replies. Without one, or whenever its free quota runs out, the demo answers with the built-in engine instead. The free plan sleeps after 15 minutes without a visitor, and the next visit wakes it.
 
@@ -66,15 +66,37 @@ docker build -t harmony .
 docker run -p 8000:8000 harmony
 ```
 
-**For your own use**, with data that is kept and reachable only from this computer:
+Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
+
+Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
+
+### Accounts
+
+With somewhere lasting to keep data, people can sign up with a username and password. They can still try Harmony as a guest first, and signing up keeps everything they have done so far. Their memories, tasks, settings and profiles then follow them to any device. Guests are erased after a day away, but not by a restart.
+
+**Free, on Render:** its free plan wipes files whenever the server sleeps, so keep the data in a free Postgres database instead. [Neon](https://neon.com/pricing) works well: it needs no card, and wakes by itself.
+
+1. Sign up at [neon.com](https://neon.com) and create a project. Choose the region nearest your Render service. Render uses Oregon unless you changed it, which is **AWS US West 2 (Oregon)** on Neon. Every message makes dozens of small queries, so a distant region makes replies slow.
+2. Select **Connect** and copy the connection string. It starts with `postgresql://`. Treat it like a password.
+3. In Render, open the service, then **Environment**, add `DATABASE_URL` with that string, and save. Harmony creates its tables and turns accounts on by itself.
+
+Neon's free plan holds 1 GB and allows 5 GB of downloads a month. Neon keeps up to 6 hours of history so a database can be restored, so something erased in Harmony can still be recovered there by the database's owner for that long.
+
+**On your own server:** set `ACCOUNTS=true` and either use any Postgres address or keep `/srv/harmony/data` on a real disk. Serve the site over HTTPS:
+
+```bash
+docker run -p 8000:8000 -e ACCOUNTS=true -v harmony-accounts:/srv/harmony/data harmony
+```
+
+Passwords are stored as salted scrypt hashes. Ten wrong tries lock a username for 15 minutes, and changing a password signs out every other device. There is no reset by email. Whoever runs the server can set a new password with `python -m app --reset-password USERNAME`.
+
+### Just for you
+
+With data that is kept, and reachable only from this computer:
 
 ```bash
 docker compose up -d
 ```
-
-Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
-
-Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
 
 ## Make it yours
 
@@ -123,6 +145,10 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
 - `GET`, `PATCH`, `DELETE /users/{user_id}/preferences` — see, change or reset settings
 - `POST /users/{user_id}/reviews/{review_id}` — keep or discard something Harmony asked to remember
+- `GET`, `POST`, `DELETE /session`, `POST /session/sign-up` — who is signed in, sign in, sign out and create an account (with `ACCOUNTS=true`)
+- `POST /session/password`, `POST /session/close` — change the password, or delete the account and everything in it
+- `PUT /users/{user_id}/name` — what to call someone, saved as a memory
+- `POST` and `DELETE /users/{user_id}/samples` — add or clear the demo's sample data
 - `POST /users/{user_id}/memories`, `PATCH …/{memory_id}`, `GET …/{memory_id}/history` — add, edit (with `expected_revision`) and see earlier versions
 - `GET /users/{user_id}/memory-map`, `GET /users/{user_id}/recall?q=` — related memories, and a preview of what a message would recall and why
 - `GET` and `POST /users/{user_id}/passport` — export and import
@@ -146,11 +172,13 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 .venv/bin/python -m evaluation.run_eval --part latency
 ```
 
+To run the tests on Postgres as well, set `TEST_DATABASE_URL` to the address of an empty test database.
+
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
 - **Offline tests:** **379 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
-- **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`.
+- **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**
   - Clean Dec 15 run (`a5ff73a`, `tracked changes: False`, `93.7 s` cold MiniLM load): warm retrieval p95 = **31.1 / 69.3 / 144.2 ms**; warm chat overhead p95 = **377.1 / 423.8 / 288.0 ms** at 10, 50, and 200 memories (`n=10` and `n=50` saw warm-up spikes over 300 ms; `n=200` stayed within 300 ms). [Dec 15 benchmark](evaluation/reports/eval_latency_20261215T094526.md)
   - Earlier baselines measured **164.7 / 183.2 / 270.0 ms p95** on `7eaae0c` ([Dec 9 benchmark](evaluation/reports/eval_latency_20261209T140002.md)) and **381.7 / 207.7 / 274.2 ms p95** on [Dec 11](evaluation/reports/eval_latency_20261211T135202.md).

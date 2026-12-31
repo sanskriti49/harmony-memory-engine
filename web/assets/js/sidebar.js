@@ -81,12 +81,14 @@ export function Sidebar({ app }) {
     <ul class="nav">${pages.map((id) => html`<li key=${id}><a href=${`#${id}`} title=${collapsed ? PAGES[id].label : undefined} aria-current=${app.view === id ? "page" : undefined} onClick=${() => app.go(id)}>
       ${app.view === id && html`<span class="nav-pill"></span>`}<${Icon} name=${id} /><span class="side-label">${PAGES[id].label}</span>${counts[id] > 0 && html`<span class="count">${counts[id]}</span>`}</a></li>`)}</ul>
     <div class="side-scroll">${!collapsed && html`${prefs.show_up_next && html`<${UpNext} app=${app} />`}${prefs.show_chats && html`<${Chats} app=${app} />`}`}</div>
-    <${Menu} label=${`${app.user.name}: profile and settings`} class="account" above items=${[
+    <${Menu} label=${`${app.displayName}: profile and settings`} class="account" above items=${[
+      ...(app.accounts && !app.account ? [{ label: "Create an account", icon: "user", run: () => app.openAccount("up") }, { label: "Sign in", icon: "lock", run: () => app.openAccount("in") }] : []),
       ...others.slice(0, 5).map((name) => ({ label: `Switch to ${name}`, icon: "user", run: () => app.switchUser(name) })),
       { label: "Customise", icon: "tune", run: () => app.go("settings/assistant") },
       { label: "Language model", icon: "chip", run: () => app.go("settings/model") },
       { label: "All settings", icon: "settings", run: () => app.go("settings") },
-    ]}><span class="avatar" aria-hidden="true">${app.user.name.slice(0, 1).toUpperCase()}</span><span class="side-label account-name">${app.user.name}<small>${modelName(app.model)}</small></span><//>
+      ...(app.account ? [{ label: "Sign out", icon: "leave", run: app.signOut }] : []),
+    ]}><span class="avatar" aria-hidden="true">${app.displayName.slice(0, 1).toUpperCase()}</span><span class="side-label account-name">${app.displayName}<small>${app.accounts && !app.account ? "Not saved. Sign in to keep it" : modelName(app.model)}</small></span><//>
     ${!collapsed && html`<${Resizer} width=${width} setWidth=${setWidth} />`}
   </nav>`;
 }

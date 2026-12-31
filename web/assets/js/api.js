@@ -2,16 +2,27 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-/** A random key that gives each browser its own workspace on a public demo. Other servers ignore it. */
-const visitor = (() => {
-  const fresh = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** A random key that gives each guest's browser its own workspace on a shared server. Other servers ignore it. */
+const freshKey = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+let visitor = "", shownAccount = null;
+const keepVisitor = (key) => { visitor = key; try { localStorage.setItem("harmony.visitor", key); } catch { /* a new one each visit */ } };
+try { visitor = localStorage.getItem("harmony.visitor") || ""; } catch { /* storage unavailable */ }
+if (!visitor) keepVisitor(freshKey());
+
+/** Every request says who this page thinks is signed in, so a page left open in another tab can't act for the wrong person. */
+const headers = (body) => ({ "X-Harmony-Visitor": visitor, ...(shownAccount === null ? {} : { "X-Harmony-Account": shownAccount }), ...(body ? { "Content-Type": "application/json" } : {}) });
+const showing = (account) => { shownAccount = account?.username || ""; };
+
+let reloading = null;
+/** Who is signed in has changed since this page opened. Start again, unless that was only just tried. */
+const startAgain = () => { reloading ||= (async () => {
   try {
-    const key = localStorage.getItem("harmony.visitor") || fresh();
-    localStorage.setItem("harmony.visitor", key);
-    return key;
-  } catch { return fresh(); }
-})();
-const headers = (body) => ({ "X-Harmony-Visitor": visitor, ...(body ? { "Content-Type": "application/json" } : {}) });
+    if (Date.now() - Number(sessionStorage.getItem("harmony.reloaded")) < 10e3) return;
+    sessionStorage.setItem("harmony.reloaded", Date.now());
+  } catch { return; }
+  await api.session().catch(() => {});
+  location.reload();
+})(); };
 
 async function problem(response) {
   let detail = "";
@@ -27,6 +38,7 @@ async function request(method, path, body) {
       method, headers: headers(body), body: body ? JSON.stringify(body) : undefined,
     });
   } catch { throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }
+  if (response.status === 401 && !path.startsWith("/session")) startAgain();
   if (!response.ok) throw await problem(response);
   return response.json();
 }
@@ -35,6 +47,25 @@ const u = (user) => `/users/${encodeURIComponent(user)}`;
 const e = encodeURIComponent;
 
 export const api = {
+  async session() {
+    const now = await request("GET", "/session");
+    if (now.new_visitor) keepVisitor(freshKey());
+    if (now.expired) try { sessionStorage.setItem("harmony.expired", "1"); } catch { /* they can still sign in from the menu */ }
+    showing(now.account);
+    return now;
+  },
+  async signUp(username, password, profiles) {
+    const { account } = await request("POST", "/session/sign-up", { username, password, profiles });
+    keepVisitor(freshKey()); // the account owns that workspace now
+    showing(account);
+    return account;
+  },
+  signIn: (username, password) => request("POST", "/session", { username, password }),
+  signOut: () => request("DELETE", "/session"),
+  changePassword: (current, next) => request("POST", "/session/password", { current, new: next }),
+  closeAccount: (password) => request("POST", "/session/close", { password }),
+  saveProfiles: (profiles) => request("PUT", "/session/profiles", { profiles }),
+  setName: (user, name) => request("PUT", `${u(user)}/name`, { name }),
   model: () => request("GET", "/settings/model"),
   useKey: (body) => request("POST", "/settings/model/key", body),
   dropKey: () => request("DELETE", "/settings/model/key"),
@@ -46,7 +77,8 @@ export const api = {
   editMemory: (user, id, body) => request("PATCH", `${u(user)}/memories/${e(id)}`, body),
   forget: (user, id) => request("DELETE", `${u(user)}/memories/${e(id)}`),
   forgetMemories: (user) => request("DELETE", `${u(user)}/memories?everything=false`),
-  bringSamples: (user) => request("POST", `${u(user)}/samples`),
+  addSamples: (user) => request("POST", `${u(user)}/samples`),
+  clearSamples: (user) => request("DELETE", `${u(user)}/samples`),
   forgetAll: (user) => request("DELETE", `${u(user)}/memories`),
   history: (user, id) => request("GET", `${u(user)}/memories/${e(id)}/history`),
   passport: (user) => request("GET", `${u(user)}/passport`),
@@ -77,6 +109,7 @@ export const api = {
         body: JSON.stringify({ ...body, utc_offset_min: -new Date().getTimezoneOffset() }),
       });
     } catch (error) { if (signal?.aborted) throw error; throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }
+    if (response.status === 401) startAgain();
     if (!response.ok) throw await problem(response);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
@@ -90,3 +123,6 @@ export const api = {
     }
   },
 };
+
+/** Asked as soon as this file arrives, while the page's other scripts are still on their way. */
+export const firstSession = api.session().catch(() => ({ accounts: false, account: null, guest: false }));

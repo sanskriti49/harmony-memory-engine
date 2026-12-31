@@ -1,8 +1,9 @@
-"""Public demo: every visitor gets their own workspace with sample data, and nothing is kept.
+"""A shared server: every guest and every account gets a workspace of their own.
 
-The browser sends a random key with each request. User ids are rewritten here to include a hash of that
-key, before any route runs, so one visitor can never name another visitor's data. The databases live in a
-temporary folder, so turning the demo on never touches real data.
+A guest's browser sends a random key with each request, and someone signed in sends a cookie. Either one leads
+to a workspace, and user ids are rewritten here to include it before any route runs, so nobody can name anybody
+else's data. Guests' data goes a day after they do. Without accounts, the databases live in a temporary folder, so
+turning the demo on never touches real data.
 """
 
 from __future__ import annotations
@@ -12,38 +13,44 @@ import json
 import logging
 import re
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
 from collections import OrderedDict, deque
 from datetime import date, timedelta
+from functools import cache
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qsl, quote, urlencode
 
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
 from starlette.responses import JSONResponse
 
 from app.config import Settings
 from app.memory import manual
-from app.preferences import load_preferences, save_preferences
+from app.storage.sqlite_repo import DuplicateKeyError
 
 log = logging.getLogger("harmony.demo")
 
 VISITOR_HEADER = "x-harmony-visitor"
+ACCOUNT_HEADER = "x-harmony-account"  # who the page thinks is signed in, so a change in another tab is noticed
+COOKIE = "harmony_session"
 MAX_BODY = 256_000
 MAX_VISITORS = 300
 IDLE_S = 24 * 3600
+NOTE_EVERY_S = 3600  # how often a guest's last visit is written down, and old guests are looked for
 CHANGES_PER_MINUTE = 60
 CHATS_PER_MINUTE = 15
 KEYS_PER_MINUTE = 12
+SIGN_INS_PER_MINUTE = 12
 _KEY = re.compile(r"[A-Za-z0-9_-]{22,64}")
 _USER_PATH = re.compile(r"^/users/([^/]+)(/.*)?$")
 _OPEN = {"/", "/health", "/heading-font.css"}
 _MODEL = ("/settings/model", "/settings/model/key")
 
 _MEMORIES = [
-    ("Name is Maya", "fact", "identity.name", ""),
     ("Lives in Lisbon", "fact", "location.home", "local recommendations, weather, travel"),
     ("Works as a product designer", "fact", "work.role", ""),
     ("Loves filter coffee", "preference", "", ""),
@@ -59,14 +66,17 @@ _MEMORIES = [
     ("Dislikes morning meetings", "preference", "", ""),  # something for Tune-up to find
 ]
 _TASKS = [("Book a sports massage", 1, None), ("Water the plants", 2, "weekly"), ("Send Ana the recipe draft", 5, None)]
-_SHORTCUTS = [{"label": "Draft a message", "prompt": "Write a short, friendly message to {person} about {topic}"}]
+SAMPLE = "sample"
 
 
 def demo_settings(cfg: Settings) -> Settings:
-    """The same configuration on throwaway databases, with the model locked."""
+    """The same configuration with the model locked, and throwaway databases unless there are accounts to keep."""
+    locked = {"model_settings_access": "off", "allowed_hosts": "*"}
+    if cfg.accounts:
+        return cfg.model_copy(update=locked)
     folder = tempfile.mkdtemp(prefix="harmony-demo-")
     return cfg.model_copy(update={"database_url": f"sqlite:///{folder}/memory.db", "checkpoint_db_path": f"{folder}/checkpoints.db",
-                                  "model_settings_access": "off", "allowed_hosts": "*", "demo_folder": folder})
+                                  **locked, "demo_folder": folder})
 
 
 def remove_demo_data(cfg: Settings) -> None:
@@ -74,29 +84,68 @@ def remove_demo_data(cfg: Settings) -> None:
         shutil.rmtree(cfg.demo_folder, ignore_errors=True)
 
 
-def restore_samples(svc: Any, user_id: str) -> None:
-    """Put the sample data back for someone who cleared it, leaving their own tasks and shortcuts alone."""
-    add_samples(svc, user_id, tasks=not svc.repo.list_tasks(user_id), shortcuts=not load_preferences(svc.repo, user_id).shortcuts)
-
-
-def add_samples(svc: Any, user_id: str, *, tasks: bool = True, shortcuts: bool = True) -> None:
+def add_samples(svc: Any, user_id: str) -> None:
+    """Something to look around with. Everything is marked, so it can be told apart and taken out again."""
     for value, kind, key, applies_when in _MEMORIES:
-        manual.add_memory(svc.engine, user_id, value, kind=kind, key=key, applies_when=applies_when)
-    for title, days, repeats in _TASKS if tasks else ():
-        svc.repo.add_task(user_id, title, due_on=(date.today() + timedelta(days=days)).isoformat(), repeats=repeats)
-    if shortcuts:
-        save_preferences(svc.repo, user_id, {"shortcuts": _SHORTCUTS})
+        try:
+            manual.add_memory(svc.engine, user_id, value, kind=kind, key=key, applies_when=applies_when, origin=SAMPLE)
+        except DuplicateKeyError:
+            continue  # what they told Harmony themselves comes first
+    for title, days, repeats in _TASKS:
+        svc.repo.add_task(user_id, title, due_on=(date.today() + timedelta(days=days)).isoformat(), repeats=repeats,
+                          source_thread_id=SAMPLE)
+
+
+def sample_ids(svc: Any, user_id: str) -> list[str]:
+    return [m.memory_id for m in svc.engine.repo.list_memories(user_id, include_expired=True) if m.metadata.get("origin") == SAMPLE]
+
+
+def remove_samples(svc: Any, user_id: str) -> int:
+    removed = svc.engine.delete_memories(user_id, sample_ids(svc, user_id))
+    for task in svc.repo.list_tasks(user_id, include_done=True):
+        if task["source_thread_id"] == SAMPLE:
+            svc.repo.delete_task(user_id, task["task_id"])
+    return len(removed)
+
+
+def _erase(svc: Any, belongs: Callable[[str], bool]) -> None:
+    users, threads = svc.repo.erase_users(belongs)
+    for user_id in users:
+        svc.engine.forget_working_state(user_id)
+    for thread_id in threads:
+        svc.assistant.checkpointer.delete_thread(thread_id)
+
+
+def erase_workspace(svc: Any, workspace: str) -> None:
+    if disconnect := getattr(svc.llm, "disconnect", None):
+        disconnect(workspace)
+    _erase(svc, lambda user_id: user_id.startswith(f"demo-{workspace}-"))
+
+
+def erase_guests(svc: Any) -> None:
+    """Erase guests who have been away for a day. Accounts' workspaces stay, and so do recent guests if the server restarted."""
+    if not svc.cfg.demo_mode:
+        return
+
+    @cache
+    def kept() -> set[str]:
+        """Read once the workspaces to check are known, so someone who arrives meanwhile is never missed."""
+        return svc.accounts.workspaces() | svc.accounts.recent_guests() if svc.accounts else set()
+
+    if svc.accounts:
+        svc.accounts.drop_old_guests(IDLE_S, MAX_VISITORS)
+    _erase(svc, lambda user_id: user_id.startswith("demo-") and user_id.split("-")[1] not in kept())
 
 
 class Visitor:
     def __init__(self, visitor_id: str = "") -> None:
         self.visitor_id = visitor_id
-        self.lock = threading.Lock()
-        self.users: set[str] = set()
         self.last_seen = time.monotonic()
+        self.noted: Optional[float] = None
         self.changes: deque[float] = deque()
         self.chats: deque[float] = deque()
         self.keys: deque[float] = deque()
+        self.sign_ins: deque[float] = deque()
 
 
 def _over(times: deque[float], limit: int, now: float, window: float = 60) -> bool:
@@ -116,37 +165,62 @@ class DemoWorkspaces:
         self.visitors: OrderedDict[str, Visitor] = OrderedDict()
         self.today: deque[float] = deque()
         self.lock = threading.Lock()
+        self.swept = time.monotonic()  # the server looks for old guests as it starts
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        started = False
+
+        async def answer(message) -> None:
+            nonlocal started
+            started = True
+            await send(message)
+
+        try:
+            await self._serve(scope, receive, answer)
+        except sqlite3.Error:  # from the checks made here. The app answers for its own routes.
+            if started:
+                raise
+            log.warning("the database didn't answer")
+            await self._refuse(503, "Memory storage is temporarily unavailable. Try again in a moment.")(scope, receive, send)
+
+    async def _serve(self, scope, receive, send) -> None:
         path = scope["path"]
         if path in _OPEN or path.startswith("/assets/"):
             return await self.app(scope, receive, send)
-        if not path.startswith(("/users/", "/threads/", "/chat")) and path not in _MODEL:
+        about_session = path == "/session" or path.startswith("/session/")
+        if not about_session and not path.startswith(("/users/", "/threads/", "/chat")) and path not in _MODEL:
             return await self._refuse(404, "Not available in the demo.")(scope, receive, send)
-        key = Headers(scope=scope).get(VISITOR_HEADER, "")
-        if path in _MODEL and (scope["method"] == "GET" or not _KEY.fullmatch(key)):
+        headers = Headers(scope=scope)
+        key = headers.get(VISITOR_HEADER, "")
+        visitor_id = hashlib.sha256(key.encode()).hexdigest()[:24] if _KEY.fullmatch(key) else ""
+        state: dict[str, Any] = {}
+        if accounts := self.get_services().accounts:
+            token = cookie_parser(headers.get("cookie", "")).get(COOKIE, "")
+            account = await run_in_threadpool(accounts.signed_in, token)
+            claimed = not account and bool(visitor_id) and await run_in_threadpool(accounts.claimed, visitor_id)
+            shown = headers.get(ACCOUNT_HEADER)
+            if not about_session and ((token and not account) or claimed or (shown is not None and shown != (account.username if account else ""))):
+                return await self._refuse(401, "Your sign-in has changed. Reload the page to carry on.")(scope, receive, send)
+            visitor_id = account.workspace if account else visitor_id
+            state = {"account": account, "claimed": claimed}
+        scope = {**scope, "state": {**scope.get("state", {}), **state, "visitor": visitor_id}}
+        if path in _MODEL and (scope["method"] == "GET" or not visitor_id):
             # Anyone may see which model answers. Changing it needs a visitor, which the route checks.
-            known = hashlib.sha256(key.encode()).hexdigest()[:24] if _KEY.fullmatch(key) else ""
-            return await self.app({**scope, "state": {**scope.get("state", {}), "visitor": known}}, receive, send)
-        if not _KEY.fullmatch(key):
+            return await self.app(scope, receive, send)
+        if not visitor_id:
             return await self._refuse(400, "Open the demo in a browser to use it.")(scope, receive, send)
 
-        visitor_id = hashlib.sha256(key.encode()).hexdigest()[:24]
         visitor, expired = self._visitor(visitor_id)
         changing = scope["method"] not in ("GET", "HEAD")
         problem = self._limit(visitor, path, visitor_id) if changing else ""
         if problem:
             return await self._refuse(429, problem)(scope, receive, send)
 
-        used: set[str] = set()
-
         def own(user_id: str) -> str:
-            used.add(name := f"demo-{visitor_id}-{user_id[:80]}")
-            return name
+            return f"demo-{visitor_id}-{user_id[:80]}"
 
-        scope = {**scope, "state": {**scope.get("state", {}), "visitor": visitor_id}}
         if match := _USER_PATH.match(path):
             scope["path"] = f"/users/{own(match[1])}{match[2] or ''}"
             scope["raw_path"] = quote(scope["path"]).encode()
@@ -167,7 +241,10 @@ class DemoWorkspaces:
         if changing:
             scope["headers"].append((b"content-length", str(len(body)).encode()))
 
-        await run_in_threadpool(self._prepare, visitor, used, expired)
+        if expired:
+            await run_in_threadpool(self._let_go, expired)
+        if state and not state["account"]:
+            await run_in_threadpool(self._note, visitor)
         sent = False
 
         async def replay():
@@ -214,6 +291,8 @@ class DemoWorkspaces:
         with self.lock:
             if _over(visitor.changes, CHANGES_PER_MINUTE, now):
                 return "That's a lot of changes at once. Try again in a minute."
+            if path.startswith("/session") and _over(visitor.sign_ins, SIGN_INS_PER_MINUTE, now):
+                return "That's a lot of tries at once. Try again in a minute."
             if path in _MODEL and _over(visitor.keys, KEYS_PER_MINUTE, now):
                 return "That's a lot of models at once. Try again in a minute."
             if path.startswith("/chat"):
@@ -224,21 +303,26 @@ class DemoWorkspaces:
                     return "The demo has reached its message limit for today. Please come back tomorrow."
         return ""
 
-    def _prepare(self, visitor: Visitor, used: set[str], expired: list[Visitor]) -> None:
+    def _note(self, guest: Visitor) -> None:
+        """Remember a guest across restarts. Written before their request runs, so what they save always has an owner."""
+        now, svc = time.monotonic(), self.get_services()
+        if guest.noted is None or now - guest.noted > NOTE_EVERY_S:
+            svc.accounts.guest_seen(guest.visitor_id)
+            guest.noted = now
+        with self.lock:
+            due = now - self.swept > NOTE_EVERY_S
+            if due:
+                self.swept = now
+        if due:
+            erase_guests(svc)
+
+    def _let_go(self, expired: list[Visitor]) -> None:
         svc = self.get_services()
         for old in expired:
-            if disconnect := getattr(svc.llm, "disconnect", None):
-                disconnect(old.visitor_id)
-            for user_id in old.users:
-                svc.engine.delete_all(user_id)
-                svc.repo.save_preferences(user_id, {})
-                svc.assistant.forget_thread_state(user_id)
-        with visitor.lock:
-            for user_id in used - visitor.users:
-                first = not visitor.users
-                visitor.users.add(user_id)
-                if first:
-                    try:
-                        add_samples(svc, user_id)
-                    except Exception:
-                        log.exception("could not add the demo's sample data")
+            if svc.accounts and svc.accounts.claimed(old.visitor_id):
+                if disconnect := getattr(svc.llm, "disconnect", None):
+                    disconnect(old.visitor_id)
+            else:
+                erase_workspace(svc, old.visitor_id)
+                if svc.accounts:
+                    svc.accounts.forget_guest(old.visitor_id)

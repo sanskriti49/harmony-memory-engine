@@ -103,7 +103,7 @@ export function HomeView({ app }) {
 
   return html`<main class=${cx("home", step > 0 && step <= STEPS.length && "is-flooded", step > STEPS.length && "is-past")} ref=${page} onScroll=${place} tabindex="-1">
     <div class="home-bar"><${Button} kind="primary" class=${cx("bar-open", step === 0 && "is-away")} tabindex=${step === 0 ? -1 : undefined} onClick=${start}>Open Harmony<//>
-      <${IconButton} icon=${app.dark ? "sun" : "moon"} label=${app.dark ? "Light theme" : "Dark theme"} onClick=${app.flipTheme} /></div>
+      ${app.accounts && !app.account && html`<${Button} onClick=${() => app.openAccount("in")}>Sign in<//>`}<${IconButton} icon=${app.dark ? "sun" : "moon"} label=${app.dark ? "Light theme" : "Dark theme"} onClick=${app.flipTheme} /></div>
     <div class="story">
       <div class="stage" ref=${stage} aria-hidden="true">
         ${STEPS.map((s, i) => html`<div key=${i} class=${cx("flood", `flood-${i + 1}`, step > i && "is-on")}></div>`)}
@@ -129,7 +129,7 @@ export function HomeView({ app }) {
           <h1>The assistant that remembers you.</h1>
           <div class="hero-side"><p>Harmony learns as you talk and uses it in every later chat. You can see, change or erase all of it.</p>
             <div class="row wrap"><${Button} kind="primary" onClick=${start}>Open Harmony<//><${Button} icon="down" onClick=${next}>See how it works<//></div>
-            ${app.model?.demo && html`<small>Live demo with sample data. No sign-up.</small>`}</div>
+            ${app.guest && html`<small>Free to try. No sign-up needed.</small>`}</div>
         </div>
       </section>
       ${STEPS.map((s, i) => html`<section key=${i} class=${cx("step", step === i + 1 && "is-on")} ref=${(el) => { marks.current[i] = el; }}><div class="step-body">
@@ -142,7 +142,7 @@ export function HomeView({ app }) {
         <label for="first">Or tell it one thing about you</label>
         <div><input id="first" value=${draft} maxlength="2000" autocomplete="off" placeholder="I’m learning to bake bread" onInput=${(e) => setDraft(e.target.value)} />
           <${Button} kind="primary" type="submit" disabled=${!draft.trim()}>Start talking<//></div>
-        ${app.model?.demo && html`<small>Other visitors can’t see your copy, and it’s erased after a day away.${app.model.generative ? " Messages go to an AI provider, so don’t enter anything private." : ""}</small>`}
+        ${app.guest && html`<small>Other visitors can’t see what you save, and it’s erased after a day away.${app.model?.generative ? " Messages go to an AI provider, so don’t enter anything private." : ""}</small>`}
         <p class="own-key">Have an API key? <a href="#settings/model">Use any model you like</a></p>
       </form>
     </section>

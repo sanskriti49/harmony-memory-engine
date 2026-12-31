@@ -1,6 +1,6 @@
 """Keep other websites away from a Harmony running on someone's own computer.
 
-Harmony has no sign-in, so a page open in the same browser must not be able to reach it.
+Harmony has no sign-in there, so a page open in the same browser must not be able to reach it.
 Two checks cover that: a request must address the server by a name we expect (this stops
 DNS rebinding), and a change must not come from another site (this stops forged requests).
 """

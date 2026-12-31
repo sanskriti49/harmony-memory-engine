@@ -13,8 +13,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.api.demo import DemoWorkspaces, demo_settings, remove_demo_data
+from app.api.demo import DemoWorkspaces, demo_settings, erase_guests, remove_demo_data
 from app.api.guard import SameSiteGuard
+from app.api.session import router as session_router
 from app.api.streaming import stream_turn
 from app.api.workspace import router as workspace_router
 from app.config import settings
@@ -31,6 +32,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
         app.state.services = build_services(app.state.cfg, embedding_fallback=True)
+    erase_guests(app.state.services)
     try:
         yield
     finally:
@@ -41,11 +43,20 @@ async def lifespan(app: FastAPI):
         remove_demo_data(app.state.cfg)
 
 
+class Assets(StaticFiles):
+    """Fonts are kept by the browser. Everything else is checked for changes, so a new release never runs beside old scripts."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "public, max-age=2592000" if path.endswith(".woff2") else "no-cache"
+        return response
+
+
 router = APIRouter()
 
 
 async def storage_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
-    return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable."})
+    return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable. Try again in a moment."})
 
 
 async def write_rejected(request: Request, exc: WriteRejectedError) -> JSONResponse:
@@ -266,14 +277,18 @@ def create_app(svc: Services | None = None) -> FastAPI:
         api.add_middleware(DemoWorkspaces, get_services=lambda: services_for(api), chats_per_day=cfg.demo_chats_per_day)
     api.add_middleware(SameSiteGuard, allowed_hosts=cfg.allowed_hosts)
     api.add_exception_handler(sqlite3.Error, storage_error)
+    if cfg.hosted_database:
+        import psycopg
+        api.add_exception_handler(psycopg.Error, storage_error)  # from the chat checkpoints
     api.add_exception_handler(WriteRejectedError, write_rejected)
     api.add_exception_handler(StaleRevisionError, write_conflict)
     api.add_exception_handler(DuplicateKeyError, write_conflict)
     api.add_exception_handler(MemoryNotFoundError, not_found)
     api.include_router(router)
     api.include_router(workspace_router)
+    api.include_router(session_router)
     if WEB_DIR.is_dir():
-        api.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+        api.mount("/assets", Assets(directory=WEB_DIR / "assets"), name="assets")
 
         @api.get("/heading-font.css", include_in_schema=False)
         def heading_font() -> Response:

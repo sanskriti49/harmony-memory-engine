@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validat
 from app.agent.curator import Curator
 from app.agent.dates import read_task
 from app.agent.tools import finish_task
-from app.api.demo import restore_samples
+from app.api.demo import add_samples, remove_samples, sample_ids
 from app.llm.factory import DEFAULT_BASE_URLS
 from app.llm.personal import acting_for
 from app.llm.providers import ListingError, list_models
@@ -138,6 +138,16 @@ def add_memory(user_id: str, body: MemoryIn, svc: Services = Depends(get_service
     expires_at = manual.end_of_day(body.expires_on.isoformat()) if body.expires_on else None
     return memory_view(manual.add_memory(svc.engine, user_id, body.value, kind=body.kind,
                                          applies_when=body.applies_when, expires_at=expires_at))
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@router.put("/users/{user_id}/name")
+def set_name(user_id: str, body: NameIn, svc: Services = Depends(get_services)) -> dict:
+    """What to call this person. It's an ordinary memory, so chats can use, change or forget it."""
+    return memory_view(manual.set_name(svc.engine, user_id, body.name))
 
 
 @router.patch("/users/{user_id}/memories/{memory_id}")
@@ -311,15 +321,24 @@ def delete_task(user_id: str, task_id: str, svc: Services = Depends(get_services
 
 
 @router.post("/users/{user_id}/samples")
-def bring_back_samples(user_id: str, svc: Services = Depends(get_services)) -> dict:
-    """On a demo, refill an emptied workspace with the sample data."""
+def look_around(user_id: str, svc: Services = Depends(get_services)) -> dict:
+    """On a demo, add sample data to look around with. It never replaces anything already saved."""
     if not svc.cfg.demo_mode:
         raise HTTPException(404, "Sample data is only part of the demo.")
     with svc.engine.user_lock(user_id):
-        if svc.engine.list_memories(user_id):
-            raise HTTPException(409, "Delete your memories first, then bring back the sample data.")
-        restore_samples(svc, user_id)
+        if sample_ids(svc, user_id):
+            raise HTTPException(409, "The sample data is already here.")
+        add_samples(svc, user_id)
     return {"ok": True}
+
+
+@router.delete("/users/{user_id}/samples")
+def clear_samples(user_id: str, svc: Services = Depends(get_services)) -> dict:
+    """Take the sample data out again and leave everything the person added."""
+    with svc.engine.user_lock(user_id):
+        removed = remove_samples(svc, user_id)
+        svc.assistant.forget_thread_state(user_id)
+    return {"deleted_count": removed}
 
 
 # --- model settings ----------------------------------------------------------

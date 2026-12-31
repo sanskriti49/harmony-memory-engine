@@ -27,6 +27,8 @@ export function Palette({ app, onClose }) {
       ...app.commands.map((c) => ({ label: c.label, icon: c.mine ? "bolt" : "chat", hint: c.mine ? "Shortcut" : "", run: () => app.runPrompt(c.prompt) })),
       ...Object.entries(PAGES).map(([id, p]) => ({ label: p.label, icon: id, hint: p.about, run: () => app.go(id) })),
       { label: "Use your own API key", icon: "chip", hint: "Any model", run: () => app.go("settings/model") },
+      ...(app.account ? [{ label: "Sign out", icon: "leave", run: app.signOut }]
+        : app.accounts ? [{ label: "Sign in", icon: "lock", run: () => app.openAccount("in") }, { label: "Create an account", icon: "user", hint: "Keep your memories", run: () => app.openAccount("up") }] : []),
       { label: "Home page", icon: "memory", hint: "What Harmony is", run: () => app.go("home") },
       { label: app.collapsed ? "Expand sidebar" : "Collapse sidebar", icon: "sidebar", hint: "Ctrl B", run: app.toggleSidebar },
       { label: app.dark ? "Light theme" : "Dark theme", icon: app.dark ? "sun" : "moon", run: app.flipTheme },
