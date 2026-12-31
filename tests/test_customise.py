@@ -206,3 +206,28 @@ def test_questions_and_reminders_do_not_become_memories(text, value, kind, kept)
     from tests.conftest import prop
     proposal = Proposal(**prop(key="k", value=value, evidence=text, kind=kind))
     assert is_passing_request(proposal, [text]) is not kept
+
+
+@pytest.mark.parametrize("text, plain", [
+    ("How far is a 10 mile run?", True), ("What's 18.5% of 2450?", True), ("Who wrote Dune?", True), ("Is Lisbon warm in March?", True),
+    ("What should I cook for my sister Ana?", False), ("How far is a 10 mile run? I run every day.", False),
+    ("How far is it, given we moved to Pune?", False), ("I love jazz", False), ("Can you remember that Ana is vegan?", False),
+    ("What about calling the project Atlas?", False), ("Why not call it Atlas?", False), ("Kilometres, please", False),
+    ("¿Dónde vivo?", False), ("How do I's work?", False), ("", False),
+])
+def test_plain_questions_are_recognised(text, plain):
+    from app.memory.text import is_plain_question
+    assert is_plain_question(text) is plain
+
+
+def test_a_plain_question_is_never_sent_for_learning(make_services):
+    from app.llm.mock import ScriptedLLM
+    from tests.conftest import extraction, prop
+    question = "How far is a 10 mile run?"
+    keen = extraction(prop(key="interest.units", value="The user is interested in converting miles to kilometres", evidence=question))
+    llm = ScriptedLLM({"extraction": [keen, keen]})
+    svc = make_services(llm=llm)
+    svc.assistant.run_turn("u", None, question)
+    assert "extraction" not in [purpose for purpose, _ in llm.calls]
+    assert svc.engine.list_memories("u") == []
+    svc.engine.shutdown()

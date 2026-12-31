@@ -57,3 +57,16 @@ def is_trivial_ack(text: str) -> bool:
     """
     toks = tokens(text)
     return 0 < len(toks) <= 4 and all(t in _ACKS for t in toks)
+
+
+_QUESTION = re.compile(
+    r"\s*(?:how(?! about)|what(?! about)|when|where|who|which|why(?! (?:not|don['’]?t))|is|are|do|does|did)(?:['’]s|['’]re)?\s[^.!?\n]*(?:\.\d[^.!?\n]*)*\?+\s*", re.I)
+_SELF = frozenset("i im ive id ill me my mine myself we us our ours".split())
+
+
+def is_plain_question(text: str) -> bool:
+    """True for one question that says nothing about the user, such as "How far is a 10 mile run?".
+
+    Deliberately narrow: any first-person word, second sentence or "can you ..." is left to extraction.
+    """
+    return bool(_QUESTION.fullmatch(text)) and not _SELF & set(tokens(text))

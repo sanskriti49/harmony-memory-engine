@@ -23,7 +23,7 @@ from app.memory.extraction import Proposal, extract, is_passing_request
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
 from app.memory.review import ReviewQueue
-from app.memory.text import is_trivial_ack, overlap
+from app.memory.text import is_plain_question, is_trivial_ack, overlap
 from app.memory.privacy import is_guest_source, is_injection_source
 from app.preferences import KINDS, load_preferences
 from app.storage.sqlite_repo import (
@@ -163,6 +163,9 @@ class MemoryEngine:
             return batch
         if all(is_trivial_ack(m["content"]) for m in usable):
             batch.skipped_reason = "trivial_ack"
+            return batch
+        if all(is_plain_question(m["content"]) for m in usable):
+            batch.skipped_reason = "question"
             return batch
         if self.repo.thread_do_not_store(user_id, thread_id):
             batch.skipped_reason = "thread_do_not_store"
