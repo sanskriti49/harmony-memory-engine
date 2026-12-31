@@ -12,7 +12,7 @@ import uuid
 from datetime import date
 from typing import Any, Optional
 
-from app.agent.dates import find_date, strip_date
+from app.agent.dates import find_date, find_repeat, strip_date
 from app.agent.tools import ToolError, canonical_unit
 from app.llm.base import LLMUsage, ToolTurn
 from app.llm.local_extract import extract_facts, retracts
@@ -163,6 +163,8 @@ class LocalBrain:
         if choice and choice[0] in offered:
             return ToolTurn(tool_calls=[{"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function", "function": {
                 "name": choice[0], "arguments": json.dumps(choice[1])}}])
+        if choice and re.search(rf"abilities off in Settings: [^.]*\b{choice[0]}\b", messages[0]["content"]):
+            return ToolTurn("You've turned that ability off. You can switch it back on in Settings, under Abilities.")
         if choice:
             return ToolTurn("Saving is off in this conversation, so I can't change your tasks here." if "search_memory" in offered
                             else "This conversation is private, so I can't use your saved memories or tasks here.")
@@ -229,6 +231,9 @@ class LocalBrain:
     @staticmethod
     def _task(text: str) -> Optional[dict[str, Any]]:
         when = ""
+        repeat = find_repeat(text, date.today())
+        if repeat:
+            text = strip_date(text, repeat)
         m = _REMIND_WHEN.search(text)
         if m and find_date(m["when"], date.today()):
             when, body = m["when"], m["x"]
@@ -248,6 +253,8 @@ class LocalBrain:
         task = {"title": body[:1].upper() + body[1:]}
         if when and find_date(when, date.today()):
             task["due"] = when.strip()
+        if repeat:
+            task = {"due": repeat.first.isoformat(), **task, "repeats": repeat.repeats}
         return task
 
     @staticmethod
@@ -286,7 +293,9 @@ class LocalBrain:
         if "Memory is off for this conversation" in system:
             return "Memory is off for this conversation, so nothing here will be saved."
         if _GREETING.match(text):
-            return "Hi! Tell me something about yourself, ask what I remember, or say \"plan my day\"."
+            name = re.match(r"You are ([^,]+),", system)
+            hello = f"Hi! I'm {name[1]}." if name and name[1] != "Harmony" else "Hi!"
+            return f"{hello} Tell me something about yourself, ask what I remember, or say \"plan my day\"."
         if is_trivial_ack(text):
             return "Anytime."
         if _ABOUT_APP.search(text):
@@ -302,6 +311,8 @@ class LocalBrain:
         if retracts(text):
             return "Understood. I'll stop going by that."
         facts = extract_facts(text, [], self._today(system))
+        if facts and "LEARNING: you save something only" in system:
+            return "Noted for this chat. Say \"remember that\" followed by the detail if you'd like me to keep it."
         if facts:
             return self._acknowledge(facts)
         if not _REQUEST.search(text):
@@ -354,9 +365,12 @@ class LocalBrain:
             return f"{data['label']}." if days == 0 else f"{data['label']} is **{away}**."
         if name == "add_task":
             task = data["added"]
-            return f"Added to your tasks: **{task['title']}**" + (f", due {task['due']}." if task.get("due") else ".")
+            return f"Added to your tasks: **{task['title']}**" + (f", due {task['due']}" if task.get("due") else "") + self._repeating(task) + "."
         if name == "complete_task":
-            return f"Done: **{data['completed']['title']}** is ticked off."
+            task = data["completed"]
+            if task["status"] == "open":
+                return f"Done: **{task['title']}**. The next one is due {task['due']}."
+            return f"Done: **{task['title']}** is ticked off."
         if name == "list_tasks":
             tasks = data["tasks"]
             return f"You have {len(tasks)} open task{'s' if len(tasks) != 1 else ''}:\n{self._tasks(tasks)}" if tasks else "Your task list is clear."
@@ -365,6 +379,11 @@ class LocalBrain:
         if name == "search_memory":
             return self._answer_from_memory(data["matches"], question)
         return json.dumps(data)
+
+    @staticmethod
+    def _repeating(task: dict) -> str:
+        return {"daily": ", then every day", "weekdays": ", then every weekday", "weekly": ", then every week",
+                "monthly": ", then every month"}.get(task.get("repeats", ""), "")
 
     @staticmethod
     def _tasks(tasks: list[dict]) -> str:

@@ -35,6 +35,7 @@ Try this:
 3. Say *"Remind me to book a massage next Friday"*, then *"Plan my day"*.
 4. Open **Memory** and type a message into the search box to preview which memories it would bring to mind.
 5. Say *"Forget the running stuff"* and choose what goes.
+6. Press **Ctrl K** (or **⌘ K**) to search everything or run any command.
 
 ## What you can do
 
@@ -42,10 +43,21 @@ Try this:
 |---|---|
 | **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. |
-| **Tasks** | To-dos with dates written in plain words, beside the dated memories coming up. |
+| **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday"), beside the dated memories coming up. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
+| **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. |
 
 ![The Memory screen previewing which memories a question about coffee would recall](docs/images/memory.png)
+
+## Make it yours
+
+Everything in **Settings** is saved per profile:
+
+- **Assistant:** its name, tone, reply length and standing instructions. Tone, length and instructions need a connected language model.
+- **Abilities:** switch any of the agent's tools off.
+- **Learning:** save automatically, ask first, or only when told to, and choose which kinds of memory it may pick up.
+- **Shortcuts:** save prompts you use often, with `{blanks}` to fill in. Type `/` in a chat to use one.
+- **Appearance and Sidebar:** theme, accent colour, text size and spacing, which pages show, in what order, and which one opens first.
 
 ## Connect a language model
 
@@ -76,7 +88,10 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `POST /threads` — create a user-scoped thread
 - `POST /chat` — send a message (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id`
 - `POST /chat/stream` — the same turn as server-sent events: `step`, `recalled`, `tool`, `reply`, `learned`, `done`
-- `GET /users/{user_id}/threads`, `GET /threads/{id}/messages` — conversations held in process memory
+- `GET /users/{user_id}/threads?q=`, `GET /threads/{id}/messages` — list or search conversations held in process memory
+- `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
+- `GET`, `PATCH`, `DELETE /users/{user_id}/preferences` — see, change or reset settings
+- `POST /users/{user_id}/reviews/{review_id}` — keep or discard something Harmony asked to remember
 - `POST /users/{user_id}/memories`, `PATCH …/{memory_id}`, `GET …/{memory_id}/history` — add, edit (with `expected_revision`) and see earlier versions
 - `GET /users/{user_id}/memory-map`, `GET /users/{user_id}/recall?q=` — related memories, and a preview of what a message would recall and why
 - `GET` and `POST /users/{user_id}/passport` — export and import
@@ -87,7 +102,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `POST /threads/{id}/memory-opt-out` — disable saving and delete conversation-provenance memories
 - `GET /users/{user_id}/memories` — list active user memories (`key`, `value`, `kind`, `revision`, `expires_at`, `applies_when`)
 - `DELETE /users/{user_id}/memories/{memory_id}` — delete one memory and retire matching short-term/queued state
-- `DELETE /users/{user_id}/memories` — erase all memories, tasks and checkpoints for a user
+- `DELETE /users/{user_id}/memories` — erase all memories, tasks, settings and checkpoints for a user
 - `GET /users/{user_id}/traces/{trace_id}` — inspect retrieval scores, revisions, rejections, and job status
 - `GET /users/{user_id}/jobs` — inspect SQLite extraction job status (`pending`, `running`, `done`, `failed`, `cancelled`)
 - `GET /config` and `POST /admin/flush` — inspect active provider config and wait for local queued extraction
@@ -101,9 +116,9 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **281 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **308 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared. To reach it by a domain name, set `ALLOWED_HOSTS`.
-- **Chat text** is kept in process memory and clears on restart. Memories and tasks are stored in `data/`.
+- **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**
   - Clean Dec 15 run (`a5ff73a`, `tracked changes: False`, `93.7 s` cold MiniLM load): warm retrieval p95 = **31.1 / 69.3 / 144.2 ms**; warm chat overhead p95 = **377.1 / 423.8 / 288.0 ms** at 10, 50, and 200 memories (`n=10` and `n=50` saw warm-up spikes over 300 ms; `n=200` stayed within 300 ms). [Dec 15 benchmark](evaluation/reports/eval_latency_20261215T094526.md)
   - Earlier baselines measured **164.7 / 183.2 / 270.0 ms p95** on `7eaae0c` ([Dec 9 benchmark](evaluation/reports/eval_latency_20261209T140002.md)) and **381.7 / 207.7 / 274.2 ms p95** on [Dec 11](evaluation/reports/eval_latency_20261211T135202.md).

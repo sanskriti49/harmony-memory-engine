@@ -22,8 +22,10 @@ from app.memory.embeddings import Embedder, valid_content_vectors
 from app.memory.extraction import Proposal, extract
 from app.memory.reconcile import Plan, plan_operations
 from app.memory.retrieval import RetrievalOutcome, retrieve
+from app.memory.review import ReviewQueue
 from app.memory.text import is_trivial_ack, overlap
 from app.memory.privacy import is_guest_source, is_injection_source
+from app.preferences import KINDS, load_preferences
 from app.storage.sqlite_repo import (
     DuplicateKeyError,
     MemoryNotFoundError,
@@ -63,10 +65,12 @@ class WriteReport:
     skipped_reason: Optional[str] = None
     timings_ms: dict[str, float] = field(default_factory=dict)
     usage: dict = field(default_factory=dict)
+    waiting: list[str] = field(default_factory=list)  # review ids, never values
 
     def as_dict(self) -> dict:
         return {"committed": self.committed, "rejected": self.rejected, "error": self.error,
-                "skipped_reason": self.skipped_reason, "timings_ms": self.timings_ms, "usage": self.usage}
+                "skipped_reason": self.skipped_reason, "timings_ms": self.timings_ms, "usage": self.usage,
+                "waiting": self.waiting}
 
 
 class MemoryEngine:
@@ -82,6 +86,7 @@ class MemoryEngine:
         start_worker: bool = True,
     ) -> None:
         self.repo = repo
+        self.reviews = ReviewQueue(self)
         self.llm = llm
         self.embedder = embedder
         self.extraction_mode = extraction_mode
@@ -251,7 +256,11 @@ class MemoryEngine:
 
     def process_messages(self, user_id: str, thread_id: str, message_ids: list[str],
                          now: Optional[datetime] = None) -> WriteReport:
+        """Learn from ordinary conversation, within the limits the user has set."""
         t0 = time.perf_counter()
+        prefs = load_preferences(self.repo, user_id)
+        if prefs.learning == "explicit":
+            return WriteReport(skipped_reason="learning_off")
         try:
             batch = self.propose(user_id, thread_id, message_ids, now=now)
         except LLMInvalidOutputError:
@@ -269,8 +278,15 @@ class MemoryEngine:
             if rec.memory_id in current_by_id
         }
         plan = self.plan(batch)
-        with self.user_lock(user_id):
-            report = self._commit(batch, plan, None)
+        if set(prefs.learn_kinds) != set(KINDS):
+            allowed = [op for op in plan.ops if op.candidate is None or op.candidate.category in prefs.learn_kinds]
+            plan.rejected += [{"action": op.reason, "reason": "kind_off"} for op in plan.ops if op not in allowed]
+            plan.ops = allowed
+        if prefs.learning == "ask":
+            report = WriteReport(rejected=list(plan.rejected), error=plan.error, waiting=self.reviews.add(batch, plan.ops))
+        else:
+            with self.user_lock(user_id):
+                report = self._commit(batch, plan, None)
         ms = (time.perf_counter() - t0) * 1000
         report.timings_ms["total"] = round(ms, 1)
         self._lat("write_pipeline_total", ms)
@@ -385,4 +401,5 @@ class MemoryEngine:
 
     def delete_all(self, user_id: str, requested_at: Optional[datetime] = None) -> int:
         with self.user_lock(user_id):
+            self.reviews.clear(user_id)
             return self.repo.forget_all(user_id, requested_at or utcnow())

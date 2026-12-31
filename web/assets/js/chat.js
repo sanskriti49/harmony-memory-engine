@@ -1,6 +1,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState, Icon, cx, plural, readable, kindOf } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Ring } from "./ring.js";
+import { Waiting } from "./tune.js";
 import { Button, Confirm, Dot, IconButton } from "./ui.js";
 
 const STEPS = {
@@ -67,6 +68,7 @@ function Message({ m, app, last, onPick }) {
     ${asking && html`<${Clarify} options=${m.clarification.options} onPick=${onPick} />`}
     ${m.failed && html`<${Button} kind="outline" onClick=${m.retry}>Try again<//>`}
     <${Learned} learned=${m.learned} app=${app} />
+    ${m.learned?.waiting?.length > 0 && html`<div class="ask"><h3>Shall I remember ${m.learned.waiting.length === 1 ? "this" : "these"}?</h3><${Waiting} items=${m.learned.waiting} app=${app} /></div>`}
     ${!m.pending && !m.failed && !m.clarification && html`<div class="msg-meta">
       ${used.length > 0 && html`<span class="used">${used.slice(0, 3).map((r) => html`<${Dot} key=${r.memory_id} kind=${r.kind} />`)} Used ${plural(used.length, "memory", "memories")}</span>`}
       ${tools.length > 0 && html`<span>${tools.join(", ").replace(/^./, (c) => c.toUpperCase())}</span>`}
@@ -74,6 +76,8 @@ function Message({ m, app, last, onPick }) {
     </div>`}
   </div>`;
 }
+
+const BLANK = /\{[^{}\n]+\}/g;
 
 function Composer({ app, chat, draft, setDraft, inputRef }) {
   useLayoutEffect(() => {
@@ -83,16 +87,37 @@ function Composer({ app, chat, draft, setDraft, inputRef }) {
   }, [draft]);
   const submit = () => { if (draft.trim() && !chat.busy) { app.send(draft.trim()); setDraft(""); } };
   const locked = chat.messages.length > 0;
+  const [at, setAt] = useState(0), [closed, setClosed] = useState(false);
+  const slash = !closed && /^\/[^\n]*$/.test(draft) ? app.commands.filter((c) => c.label.toLowerCase().includes(draft.slice(1).trim().toLowerCase())) : [];
+  const choose = (c) => { setDraft(""); setAt(0); app.runPrompt(c.prompt); };
+  /** Move the selection to the next {blank} that still needs filling in. */
+  const nextBlank = () => {
+    const el = inputRef.current, spots = [...el.value.matchAll(BLANK)];
+    const spot = spots.find((s) => s.index >= el.selectionEnd) || spots[0];
+    if (spot) el.setSelectionRange(spot.index, spot.index + spot[0].length);
+    return !!spot;
+  };
+  const key = (e) => {
+    if (slash.length) {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (step) { e.preventDefault(); setAt((Math.min(at, slash.length - 1) + step + slash.length) % slash.length); return; }
+      if (e.key === "Escape") { setClosed(true); return; }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); choose(slash[Math.min(at, slash.length - 1)]); return; }
+    }
+    if (e.key === "Tab" && !e.shiftKey && nextBlank()) { e.preventDefault(); return; }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  };
   return html`<form class=${cx("composer", chat.guest && "is-private")} onSubmit=${(e) => { e.preventDefault(); submit(); }}>
+    ${slash.length > 0 && html`<ul class="slash" role="listbox" aria-label="Shortcuts">${slash.map((c, i) => html`<li key=${c.label} role="option" aria-selected=${i === at}><button type="button" tabindex="-1" class=${cx(i === Math.min(at, slash.length - 1) && "is-on")} onPointerMove=${() => setAt(i)} onClick=${() => choose(c)}><${Icon} name=${c.mine ? "bolt" : "chat"} size=${18} /><span>${c.label}</span>${c.prompt !== c.label && html`<small>${c.prompt}</small>`}</button></li>`)}</ul>`}
     <textarea id="message" ref=${inputRef} rows="1" maxlength="8000" value=${draft} aria-label="Message"
-      placeholder=${chat.guest ? "Private chat: nothing here is remembered" : "Message Harmony"}
-      onInput=${(e) => setDraft(e.target.value)}
-      onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } }}></textarea>
+      placeholder=${chat.guest ? "Private chat: nothing here is remembered" : `Message ${app.prefs.assistant_name}, or type / for shortcuts`}
+      onInput=${(e) => { setDraft(e.target.value); setClosed(false); setAt(0); }} onKeyDown=${key}></textarea>
     <div class="composer-row">
       ${!locked || chat.guest ? html`<button type="button" class=${cx("private-toggle", chat.guest && "is-on")} aria-pressed=${chat.guest} disabled=${locked}
         title=${locked ? "This chat can't see or save memories" : "Chat without using or saving memories"} onClick=${() => app.setGuest(!chat.guest)}>
         <${Icon} name="lock" size=${16} /> Private chat</button>` : html`<span></span>`}
-      <button type="submit" class="send" aria-label="Send" disabled=${!draft.trim() || chat.busy}><${Icon} name="send" /></button>
+      ${chat.busy && chat.messages.at(-1)?.pending ? html`<button type="button" class="send" aria-label="Stop" title="Stop" onClick=${app.stop}><${Icon} name="stop" /></button>`
+        : html`<button type="submit" class="send" aria-label="Send" title="Send" disabled=${!draft.trim() || chat.busy}><${Icon} name="send" /></button>`}
     </div>
   </form>`;
 }
@@ -104,15 +129,16 @@ function Welcome({ app, setDraft, focus }) {
   const start = (text) => { setDraft(text); focus(); };
   const ideas = fresh
     ? [["Introduce yourself", "My name is "], ["Share what you enjoy", "I love "], ["Set a goal", "I'm trying to "], ["Choose how I reply", "Keep your answers "]]
-    : (app.tune?.gaps || []).slice(0, 2).map((g) => [g.question.split(".")[0], g.starter]);
+    : (app.tune?.gaps || []).slice(0, app.prefs.shortcuts.length ? 1 : 2).map((g) => [g.question.split(".")[0], g.starter]);
   return html`<div class="welcome"><div class="welcome-text">
     <h1>${fresh ? "Tell me something worth remembering." : name ? `Good to see you, ${name}.` : "Good to see you."}</h1>
-    <p>${fresh ? "Harmony learns as you talk and uses it in every later chat. You can see, change or erase all of it."
+    <p>${fresh ? "I learn as you talk and use it in every later chat. You can see, change or erase all of it."
       : `I have ${plural(memories.length, "memory", "memories")} to draw on. Ask me anything, or pick up from here.`}</p>
     <div class="starters">
       ${!fresh && html`<button type="button" onClick=${() => app.send("Plan my day")}>Plan my day</button>
         <button type="button" onClick=${() => app.send("What do you remember about me?")}>What do you remember about me?</button>
         <button type="button" onClick=${() => start("Remind me to ")}>Remind me to…</button>`}
+      ${app.prefs.shortcuts.slice(0, 5).map((s) => html`<button type="button" key=${`mine-${s.label}`} class="mine" onClick=${() => app.runPrompt(s.prompt)}><${Icon} name="bolt" size=${16} />${s.label}</button>`)}
       ${ideas.map(([label, text]) => html`<button type="button" key=${label} onClick=${() => start(text)}>${label}</button>`)}
     </div></div>
     <${Ring} memories=${app.chat.guest ? [] : memories} links=${links} onSelect=${(id) => app.openMemory(id)}
@@ -145,8 +171,12 @@ export function ChatView({ app }) {
   const count = chat.messages.length, lastMessage = chat.messages[count - 1];
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, lastMessage?.pending, lastMessage?.learned]);
   useEffect(() => { if (matchMedia("(min-width: 900px)").matches) input.current?.focus(); }, [chat.key]);
-  useEffect(() => { if (app.draft) { setDraft(app.draft); app.setDraft(""); input.current?.focus(); } }, [app.draft]);
-  const focus = () => requestAnimationFrame(() => { const el = input.current; el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
+  useEffect(() => { if (app.draft) { setDraft(app.draft); app.setDraft(""); focus(); } }, [app.draft]);
+  const focus = () => requestAnimationFrame(() => {
+    const el = input.current, blank = el.value.match(/\{[^{}\n]+\}/), end = el.value.length;
+    el.focus();
+    el.setSelectionRange(blank ? blank.index : end, blank ? blank.index + blank[0].length : end);
+  });
   const composer = html`<${Composer} app=${app} chat=${chat} draft=${draft} setDraft=${setDraft} inputRef=${input} />`;
   return html`<div class=${cx("chat", !count && "is-new")}>
     <section class="chat-main" aria-label="Conversation">

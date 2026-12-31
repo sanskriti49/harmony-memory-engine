@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 
-from app.agent.dates import describe, find_date
+from app.agent.dates import REPEATS, describe, find_date, find_repeat, next_due
 from app.memory.embeddings import valid_content_vectors
 from app.memory.scope import key_phrase
 from app.memory.text import content_stems, overlap
@@ -36,6 +36,7 @@ class ToolContext:
     today: date
     can_read: bool = True
     can_write: bool = True
+    disabled: frozenset[str] = frozenset()  # switched off by the user
     used_memory_ids: list[str] = field(default_factory=list)
 
 
@@ -91,6 +92,8 @@ def _task_view(task: dict, today: date) -> dict:
         due = date.fromisoformat(task["due_on"])
         view |= {"due_on": task["due_on"], "due": describe(due, today),
                  "overdue": task["status"] == "open" and due < today}
+    if task.get("repeats"):
+        view["repeats"] = task["repeats"]
     return view
 
 
@@ -99,16 +102,32 @@ def add_task(ctx: ToolContext, args: dict) -> dict:
     if not title:
         raise ToolError("The task needs a title.")
     due_on = None
+    repeats = str(args.get("repeats") or "").lower() or None
+    if repeats and repeats not in REPEATS:
+        found = find_repeat(repeats, ctx.today)
+        if found is None:
+            raise ToolError("A task can repeat daily, on weekdays, weekly or monthly.")
+        repeats, due_on = found.repeats, found.first.isoformat()
     if args.get("due"):
         found = find_date(str(args["due"]), ctx.today)
         if found is None:
             raise ToolError(f"Could not understand the date '{args['due']}'. Use YYYY-MM-DD.")
         due_on = found.day.isoformat()
     try:
-        task = ctx.engine.repo.add_task(ctx.user_id, title, due_on=due_on, source_thread_id=ctx.thread_id)
+        task = ctx.engine.repo.add_task(ctx.user_id, title, due_on=due_on or (ctx.today.isoformat() if repeats else None),
+                                        source_thread_id=ctx.thread_id, repeats=repeats)
     except WriteRejectedError:
         raise ToolError("Not saved: tasks can't hold sensitive details such as health, money or passwords.") from None
     return {"added": _task_view(task, ctx.today)}
+
+
+def finish_task(repo: Any, user_id: str, task: dict, today: date) -> dict:
+    """Mark a task done. A repeating one moves on to its next date instead."""
+    if not task.get("repeats"):
+        return repo.update_task(user_id, task["task_id"], status="done")
+    due = date.fromisoformat(task["due_on"]) if task["due_on"] else today
+    start = date.fromisoformat(task["repeats_from"]) if task["repeats_from"] else due
+    return repo.update_task(user_id, task["task_id"], due_on=next_due(task["repeats"], start, due, today).isoformat(), advance=True)
 
 
 def list_tasks(ctx: ToolContext, args: dict) -> dict:
@@ -124,7 +143,7 @@ def complete_task(ctx: ToolContext, args: dict) -> dict:
         raise ToolError(f"No open task matches '{wanted}'.")
     if len(scored) > 1 and scored[1][0] == scored[0][0]:
         raise ToolError("More than one open task matches: " + "; ".join(t["title"] for s, t in scored if s == scored[0][0]))
-    task = ctx.engine.repo.update_task(ctx.user_id, scored[0][1]["task_id"], status="done")
+    task = finish_task(ctx.engine.repo, ctx.user_id, scored[0][1], ctx.today)
     return {"completed": _task_view(task, ctx.today)}
 
 
@@ -265,7 +284,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
          {"include_done": {"type": "boolean", "description": "Optional. Also return finished tasks"}}, list_tasks, "read"),
     Tool("add_task", "Save a reminder or to-do. Only when the user asks for one.",
          {"title": _text("Short imperative title, without the date"),
-          "due": _text("Optional. Due date as YYYY-MM-DD or a phrase such as 'next Friday'")}, add_task, "write"),
+          "due": _text("Optional. Due date as YYYY-MM-DD or a phrase such as 'next Friday'"),
+          "repeats": {"type": "string", "enum": list(REPEATS), "description": "Optional. How often it comes back"}}, add_task, "write"),
     Tool("complete_task", "Mark an open task as done.", {"title": _text("Words from the task title")},
          complete_task, "write"),
     Tool("calculate", "Evaluate arithmetic exactly.", {"expression": _text("For example 240 * 0.15")}, calculate),
@@ -279,6 +299,6 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
 
 def available_tools(ctx: ToolContext) -> list[Tool]:
     allowed = {"": True, "read": ctx.can_read, "write": ctx.can_read and ctx.can_write}
-    return [tool for tool in TOOLS.values() if allowed[tool.needs]]
+    return [tool for tool in TOOLS.values() if allowed[tool.needs] and tool.name not in ctx.disabled]
 
 

@@ -39,6 +39,8 @@ export function dayLabel(iso) {
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
 }
 
+export const REPEATS = { daily: "Every day", weekdays: "Weekdays", weekly: "Every week", monthly: "Every month" };
+
 /** Memories expire at the end of their day, stored as the following midnight UTC. */
 export const lastDay = (expiresAt) => new Date(new Date(expiresAt).getTime() - 864e5).toISOString().slice(0, 10);
 
@@ -66,6 +68,20 @@ const PATHS = {
   send: "M12 19V5M5.500 11.500 12 5l6.500 6.500",
   close: "M6 6l12 12M18 6 6 18",
   menu: "M4 8h16M4 16h16",
+  sidebar: "M4 5h16v14H4zM10 5v14",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
+  pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
+  up: "M6 14.500l6-6 6 6",
+  down: "M6 9.500l6 6 6-6",
+  user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.500 20c1-4 4-5.500 7.500-5.500s6.500 1.500 7.500 5.500",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 3v1.500M12 19.500V21M3 12h1.500M19.500 12H21M5.600 5.600l1 1M17.400 17.400l1 1M5.600 18.400l1-1M17.400 6.600l1-1",
+  moon: "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z",
+  bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
+  chip: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
+  repeat: "M5 11V9a3 3 0 0 1 3-3h11M16 3l3 3-3 3M19 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3",
+  calc: "M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16.500h.01M12 16.500h.01M15 16.500h.01",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  stop: "M7 7h10v10H7z",
   trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
   edit: "M4 20l1-4L16 5l3 3L8 19z",
   check: "M5 12.500l4.500 4.500L19 7",

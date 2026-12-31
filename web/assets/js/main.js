@@ -1,53 +1,91 @@
-import { html, render, useCallback, useEffect, useMemo, useRef, useState, Icon, cx, plural, store } from "./lib.js";
+import { html, render, useCallback, useEffect, useRef, useState, cx, dayLabel, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
 import { ChatView, STEPS, TOOLS } from "./chat.js";
 import { MemoryView } from "./memory.js";
 import { TasksView } from "./tasks.js";
 import { TuneView } from "./tune.js";
-import { Settings, modelName } from "./settings.js";
-import { Button, IconButton } from "./ui.js";
+import { SettingsView } from "./settings.js";
+import { Sidebar } from "./sidebar.js";
+import { Palette } from "./palette.js";
+import { IconButton } from "./ui.js";
 
-const VIEWS = { chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView };
+const VIEWS = { chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView, settings: SettingsView };
 const EMPTY_MAP = { memories: [], links: [] };
 let nextId = 1;
 const newChat = (guest = false) => ({ key: nextId++, threadId: null, messages: [], guest, saving: true, busy: false });
 const userId = (name) => name.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "me";
-const readView = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : "chat");
+const readPlace = () => { const [view, section = ""] = location.hash.slice(1).split("/"); return VIEWS[view] ? { view, section } : { view: "chat", section: "" }; };
+const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], accent: "ink",
+  text_size: "medium", density: "comfortable", start_view: "chat", nav_order: ["chat", "memory", "tasks", "tune"], nav_hidden: [], show_up_next: true, show_chats: true, shortcuts: [] };
+const COMMANDS = [
+  { label: "Plan my day", prompt: "Plan my day" }, { label: "What do you remember about me?", prompt: "What do you remember about me?" },
+  { label: "Remind me", prompt: "Remind me to {do something} {tomorrow}" }, { label: "Remember", prompt: "Remember that {something about me}" },
+];
 
 function App() {
   const [profiles, setProfiles] = useState(() => store.get("profiles", ["Me"]));
   const [user, setUser] = useState(() => { const name = store.get("profile", "Me"); return { name, id: userId(name) }; });
-  const [view, setView] = useState(readView);
+  const [{ view, section }, setPlace] = useState(readPlace);
+  const [prefs, setPrefsState] = useState(DEFAULT_PREFS), [theme, setThemeState] = useState(() => localStorage.getItem("harmony.theme") || "system");
+  const [collapsed, setCollapsed] = useState(() => store.get("sidebar.collapsed", false)), [palette, setPalette] = useState(false);
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const [map, setMap] = useState(EMPTY_MAP), [tasks, setTasks] = useState([]), [threads, setThreads] = useState([]);
   const [tune, setTune] = useState(null), [tuning, setTuning] = useState(false);
   const [model, setModel] = useState(null), [ready, setReady] = useState(false);
   const [chat, setChat] = useState(() => newChat());
   const [selected, setSelected] = useState(null), [draft, setDraft] = useState("");
-  const [settings, setSettings] = useState(false), [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState(null);
-  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map);
+  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), abort = useRef(null), prefsRef = useRef(prefs), landed = useRef(!location.hash);
   current.current = user.id;
   chatRef.current = chat;
   mapRef.current = map;
+  prefsRef.current = prefs;
 
   const toast = useCallback((text) => setNotice({ text, id: nextId++ }), []);
   useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(null), 4500); return () => clearTimeout(t); }, [notice]);
-  useEffect(() => { const on = () => setView(readView()); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
-  const go = (to) => { location.hash = to; setView(to); setMenu(false); };
+  useEffect(() => { const on = () => setPlace(readPlace()); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
+  const go = (to) => { location.hash = to; setPlace(readPlace()); setMenu(false); };
+  useEffect(() => { const media = matchMedia("(prefers-color-scheme: dark)"), on = () => setSystemDark(media.matches); media.addEventListener("change", on); return () => media.removeEventListener("change", on); }, []);
+  const dark = theme === "dark" || (theme === "system" && systemDark);
+  const setTheme = (t) => {
+    setThemeState(t);
+    if (t === "system") { localStorage.removeItem("harmony.theme"); delete document.documentElement.dataset.theme; }
+    else { localStorage.setItem("harmony.theme", t); document.documentElement.dataset.theme = t; }
+  };
+  const toggleSidebar = useCallback(() => setCollapsed((c) => { store.set("sidebar.collapsed", !c); return !c; }), []);
+  useEffect(() => {
+    const look = { accent: prefs.accent, text: prefs.text_size, density: prefs.density };
+    Object.assign(document.documentElement.dataset, look);
+    store.set("look", look);
+    document.title = prefs.assistant_name;
+  }, [prefs]);
+  useEffect(() => {
+    const on = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (e.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) { e.preventDefault(); setPalette(true); }
+      if (e.key.toLowerCase() === "b") { e.preventDefault(); toggleSidebar(); }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
 
   // Replies for a profile the user has since left are dropped.
   const load = async (id, fetcher, apply) => { const data = await fetcher(id); if (current.current === id) apply(data); };
   const refresh = useCallback(async (what = "all") => {
     const id = current.current, jobs = [];
-    if (what !== "tasks") jobs.push(load(id, api.map, setMap), load(id, api.threads, setThreads), load(id, api.tuneUp, setTune));
-    if (what !== "memory") jobs.push(load(id, api.tasks, setTasks));
+    if (what === "all" || what === "memory") jobs.push(load(id, api.map, setMap), load(id, api.tuneUp, setTune));
+    if (what !== "tasks") jobs.push(load(id, api.threads, setThreads));
+    if (what === "all" || what === "tasks") jobs.push(load(id, api.tasks, setTasks));
     try { await Promise.all(jobs); } catch (e) { toast(e.message); }
   }, []);
   const refreshTune = async () => { setTuning(true); try { await load(current.current, api.tuneUp, setTune); } catch (e) { toast(e.message); } setTuning(false); };
 
   useEffect(() => {
     setReady(false); setMap(EMPTY_MAP); setTasks([]); setThreads([]); setTune(null); setSelected(null); setChat(newChat());
-    refresh().then(() => setReady(true));
+    const id = user.id;
+    Promise.all([refresh(), load(id, api.prefs, (p) => { setPrefsState(p); if (landed.current && p.start_view !== "chat") go(p.start_view); landed.current = false; }).catch((e) => toast(e.message))])
+      .then(() => { if (current.current === id) setReady(true); });
   }, [user.id]);
   useEffect(() => { api.model().then(setModel).catch((e) => toast(e.message)); }, []);
 
@@ -55,6 +93,14 @@ function App() {
   const act = async (fn, done, what = "memory") => {
     try { const result = await fn(); await refresh(what); if (done) toast(done); return result ?? true; }
     catch (e) { toast(e.message); if (e.status === 404 || e.status === 409) refresh(what); return null; }
+  };
+
+  /** Show a setting straight away, save it, and put it back if saving fails. */
+  const setPrefs = async (changes, done) => {
+    const id = user.id, before = prefsRef.current;
+    setPrefsState((p) => ({ ...p, ...changes }));
+    try { const saved = await api.setPrefs(id, changes); if (current.current === id) { setPrefsState(saved); if (done) toast(done); } return saved; }
+    catch (e) { if (current.current === id) { setPrefsState(before); toast(e.message); } return null; }
   };
 
   const patchMessage = (key, id, change) => setChat((c) => (c.key !== key ? c
@@ -70,6 +116,7 @@ function App() {
       setChat((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== bot && m.id !== mine.id) })); setTimeout(() => sendRef.current(text, label));
     } });
     let answered = false;
+    const stopper = abort.current = new AbortController();
     try {
       await api.chat({ user_id: user.id, thread_id: threadId, message: text, guest }, (e) => {
         if (e.type === "step" && STEPS[e.name]) patch({ status: STEPS[e.name] });
@@ -92,9 +139,12 @@ function App() {
             return { ...c, threadId: e.thread_id, guest: e.guest, saving: e.saving_enabled, busy: false, messages };
           });
         }
-      });
+      }, stopper.signal);
       if (!answered) patch((m) => (m.failed ? {} : { pending: false, failed: true, text: "The reply was cut off. Please try again." }));
-    } catch (e) { if (!answered) fail(e.message); }
+    } catch (e) {
+      if (stopper.signal.aborted) patch({ pending: false, text: "Stopped." });
+      else if (!answered) fail(e.message);
+    }
     setChat((c) => (c.key === key ? { ...c, busy: false } : c));
     refresh();
   };
@@ -114,10 +164,22 @@ function App() {
   };
 
   const app = {
-    user, profiles, map, tasks, threads, tune, tuning, model, ready, chat, selected, draft,
+    user, profiles, map, tasks, threads, tune, tuning, model, ready, chat, selected, draft, view, section, prefs, theme, dark, collapsed,
+    commands: [...prefs.shortcuts.map((s) => ({ ...s, mine: true })), ...COMMANDS],
+    setPrefs, setTheme, toggleSidebar, openThread, openPalette: () => { setMenu(false); setPalette(true); },
+    stop: () => abort.current?.abort(),
+    resetPrefs: async () => { try { setPrefsState(await api.resetPrefs(user.id)); toast("Settings reset"); } catch (e) { toast(e.message); } },
+    /** Send a saved prompt, or open it for editing if it has {blanks} to fill in. */
+    runPrompt: (prompt) => { if (/\{[^{}\n]+\}/.test(prompt)) { setDraft(prompt); go("chat"); } else { go("chat"); sendRef.current(prompt); } },
+    review: (id, keep) => act(() => api.review(user.id, id, keep), null),
+    finishTask: async (task) => {
+      const result = await act(() => api.editTask(user.id, task.task_id, { status: "done", today: isoDay() }), null, "tasks");
+      if (result) toast(result.status === "open" ? `Done. Next due ${dayLabel(result.due_on)}` : "Done");
+    },
+    deleteThread: async (id) => { if (await act(() => api.deleteThread(user.id, id), "Chat deleted", "threads") && chatRef.current.threadId === id) setChat(newChat()); },
     toast, go, act, refresh, refreshTune, send, setSelected, setDraft, setModel,
     setGuest: (guest) => setChat((c) => ({ ...c, guest })),
-    startChat: () => { setChat(newChat()); go("chat"); },
+    startChat: (guest) => { setChat(newChat(guest === true)); go("chat"); },
     compose: (text) => { setDraft(text); go("chat"); },
     openMemory: (id) => { if (map.memories.some((m) => m.memory_id === id)) { setSelected(id); go("memory"); } else toast("That memory has been forgotten."); },
     forget: (id) => act(() => api.forget(user.id, id), "Forgotten").then((ok) => { if (ok) setChat((c) => (c.guest ? c : newChat())); return ok; }),
@@ -125,28 +187,20 @@ function App() {
       ? act(() => api.editMemory(user.id, c.memory_id, { expected_revision: c.revision, value: c.previous }), "Changed back")
       : act(() => api.forget(user.id, c.memory_id), "Forgotten")),
     stopSaving: () => act(() => api.stopSaving(user.id, chat.threadId), "This chat is off the record", "all").then((ok) => ok && setChat((c) => ({ ...c, saving: false, messages: [{ id: nextId++, role: "notice", text: "This chat is off the record. What was said before has been forgotten." }] }))),
-    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then(() => { setSelected(null); setChat(newChat()); }),
+    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),
     switchUser: (name) => {
       const next = [name, ...profiles.filter((p) => userId(p) !== userId(name))].slice(0, 12);
       setProfiles(next); store.set("profiles", next); store.set("profile", name); setUser({ name, id: userId(name) }); go("chat");
     },
   };
-  const openTasks = tasks.filter((t) => t.status === "open").length;
-  const nav = [["chat", "Chat", ""], ["memory", "Memory", map.memories.length || ""], ["tasks", "Tasks", openTasks || ""], ["tune", "Tune-up", tune?.suggestions.length || ""]];
   const View = VIEWS[view];
-  return html`<div class=${cx("shell", menu && "menu-open")}>
-    <nav class="sidebar" aria-label="Main">
-      <div class="brand"><img src="/assets/icon.svg" width="28" height="28" alt="" /><span>Harmony</span></div>
-      <${Button} kind="primary" icon="plus" class="new-chat" onClick=${app.startChat}>New chat<//>
-      <ul class="nav">${nav.map(([id, label, count]) => html`<li key=${id}><a href=${`#${id}`} aria-current=${view === id ? "page" : undefined} onClick=${() => go(id)}><${Icon} name=${id} />${label}${count !== "" && html`<span class="count">${count}</span>`}</a></li>`)}</ul>
-      <div class="recent">${threads.length > 0 && html`<h2>Recent chats</h2><ul>${threads.map((t) => html`<li key=${t.thread_id}><button type="button" class=${cx(view === "chat" && chat.threadId === t.thread_id && "is-on")} onClick=${() => openThread(t.thread_id)}>${t.guest && html`<${Icon} name="lock" size=${14} />`}<span>${t.title}</span></button></li>`)}</ul>`}</div>
-      <button type="button" class="account" onClick=${() => { setSettings(true); setMenu(false); }}><${Icon} name="settings" /><span>${user.name}<small>${modelName(model)}</small></span></button>
-    </nav>
+  return html`<div class=${cx("shell", menu && "menu-open", collapsed && "is-collapsed")}>
+    <${Sidebar} app=${{ ...app, collapsed: collapsed && !menu }} />
     <div class="scrim" onClick=${() => setMenu(false)}></div>
-    <div class="topbar"><${IconButton} icon="menu" label="Menu" onClick=${() => setMenu(true)} /><strong>Harmony</strong><${IconButton} icon="plus" label="New chat" onClick=${app.startChat} /></div>
+    <div class="topbar"><${IconButton} icon="menu" label="Menu" onClick=${() => setMenu(true)} /><strong>${prefs.assistant_name}</strong><${IconButton} icon="plus" label="New chat" onClick=${app.startChat} /></div>
     <main class="main">${html`<${View} app=${app} />`}</main>
-    ${settings && model && html`<${Settings} app=${app} onClose=${() => setSettings(false)} />`}
-    <div class="toasts" role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>
+    ${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
+    <div class=${cx("toasts", view === "chat" && "is-top")} role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>
   </div>`;
 }
 

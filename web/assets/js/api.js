@@ -43,19 +43,25 @@ export const api = {
   tuneUp: (user) => request("POST", `${u(user)}/tune-up`),
   applyTuneUp: (user, body) => request("POST", `${u(user)}/tune-up/apply`, body),
   dismiss: (user, id) => request("POST", `${u(user)}/tune-up/${e(id)}/dismiss`),
-  threads: (user) => request("GET", `${u(user)}/threads`),
+  threads: (user, q = "") => request("GET", `${u(user)}/threads${q ? `?q=${e(q)}` : ""}`),
+  labelThread: (user, id, changes) => request("PATCH", `/threads/${e(id)}`, { user_id: user, ...changes }),
+  deleteThread: (user, id) => request("DELETE", `/threads/${e(id)}?user_id=${e(user)}`),
+  prefs: (user) => request("GET", `${u(user)}/preferences`),
+  setPrefs: (user, changes) => request("PATCH", `${u(user)}/preferences`, changes),
+  resetPrefs: (user) => request("DELETE", `${u(user)}/preferences`),
+  review: (user, id, keep) => request("POST", `${u(user)}/reviews/${e(id)}`, { keep }),
   messages: (user, id) => request("GET", `/threads/${e(id)}/messages?user_id=${e(user)}`),
   stopSaving: (user, id) => request("POST", `/threads/${e(id)}/memory-opt-out`, { user_id: user }),
 
   /** Send a message and pass each server event to `onEvent` as it arrives. */
-  async chat(body, onEvent) {
+  async chat(body, onEvent, signal) {
     let response;
     try {
       response = await fetch("/chat/stream", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal,
         body: JSON.stringify({ ...body, utc_offset_min: -new Date().getTimezoneOffset() }),
       });
-    } catch { throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }
+    } catch (error) { if (signal?.aborted) throw error; throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }
     if (!response.ok) throw await problem(response);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";

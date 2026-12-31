@@ -119,9 +119,15 @@ _EXTRA_SCHEMA = [
         status TEXT NOT NULL DEFAULT 'open',
         source_thread_id TEXT,
         created_at TEXT NOT NULL,
-        completed_at TEXT
+        completed_at TEXT,
+        repeats TEXT,
+        repeats_from TEXT
     )""",
     "CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, status)",
+    """CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS dismissed_suggestions (
         user_id TEXT NOT NULL,
         fingerprint TEXT NOT NULL,
@@ -190,6 +196,7 @@ class SQLiteMemoryRepository:
         self.db_path = Path(db_path)
         self._transcript: OrderedDict[str, tuple[str, str, datetime, str]] = OrderedDict()
         self._transcript_lock = threading.Lock()
+        self._thread_labels: dict[str, dict[str, Any]] = {}  # names and pins live and die with the chat text
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -298,6 +305,9 @@ class SQLiteMemoryRepository:
             tcols = {r["name"] for r in conn.execute("PRAGMA table_info(threads);")}
             if "guest" not in tcols:
                 conn.execute("ALTER TABLE threads ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
+            if "repeats" not in {r["name"] for r in conn.execute("PRAGMA table_info(tasks);")}:
+                conn.execute("ALTER TABLE tasks ADD COLUMN repeats TEXT")
+                conn.execute("ALTER TABLE tasks ADD COLUMN repeats_from TEXT")
             jcols = {r["name"] for r in conn.execute("PRAGMA table_info(extraction_jobs);")}
             if "result_json" not in jcols:
                 conn.execute("ALTER TABLE extraction_jobs ADD COLUMN result_json TEXT")
@@ -1047,6 +1057,9 @@ class SQLiteMemoryRepository:
                    and (before is None or observed <= before)]
             for mid in ids:
                 self._transcript.pop(mid, None)
+            remaining = {tid for _, tid, _, _ in self._transcript.values()}
+            for tid in [t for t in self._thread_labels if t not in remaining]:
+                del self._thread_labels[tid]
 
     def get_message(self, user_id: str, message_id: str) -> Optional[dict[str, Any]]:
         with self._connect() as conn:
@@ -1445,16 +1458,36 @@ class SQLiteMemoryRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def conversations(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
-        """Threads whose text is still in process memory, most recent first."""
+    def label_thread(self, user_id: str, thread_id: str, **changes: Any) -> None:
+        """Name or pin a conversation that is still in process memory."""
+        with self._transcript_lock:
+            if not any(uid == user_id and tid == thread_id for uid, tid, _, _ in self._transcript.values()):
+                raise MemoryNotFoundError("conversation not found")
+            self._thread_labels.setdefault(thread_id, {}).update(changes)
+
+    def drop_conversation(self, user_id: str, thread_id: str) -> None:
+        """Forget the text of one conversation. Memories learned from it stay."""
+        self._drop_transcript(user_id, thread_id=thread_id)
+
+    def conversations(self, user_id: str, limit: int = 50, query: str = "") -> list[dict[str, Any]]:
+        """Threads whose text is still in process memory, most recent first. `query` keeps those that mention it."""
+        wanted = " ".join(query.split()).casefold()
         latest: dict[str, dict[str, Any]] = {}
         with self._transcript_lock:
             entries = [(mid, tid, observed, content) for mid, (uid, tid, observed, content)
                        in self._transcript.items() if uid == user_id]
+            labels = {tid: dict(label) for tid, label in self._thread_labels.items()}
         for mid, tid, observed, content in entries:
-            item = latest.setdefault(tid, {"thread_id": tid, "title": content, "message_count": 0})
+            item = latest.setdefault(tid, {"thread_id": tid, "title": labels.get(tid, {}).get("title") or content,
+                                           "pinned": bool(labels.get(tid, {}).get("pinned")), "message_count": 0})
+            text = " ".join(content.split())
+            at = text.casefold().find(wanted) if wanted else -1
+            if at >= 0:
+                item.setdefault("excerpt", ("…" if at > 30 else "") + text[max(0, at - 30):at + len(wanted) + 60])
             item["message_count"] += 1
             item["updated_at"] = max(item.get("updated_at", observed), observed)
+        if wanted:
+            latest = {tid: t for tid, t in latest.items() if "excerpt" in t or wanted in t["title"].casefold()}
         if not latest:
             return []
         marks = ",".join("?" * len(latest))
@@ -1468,17 +1501,31 @@ class SQLiteMemoryRepository:
         ordered = sorted((t for t in latest.values() if "guest" in t), key=lambda t: t["updated_at"], reverse=True)[:limit]
         return [{**t, "title": " ".join(t["title"].split())[:80], "updated_at": _to_iso(t["updated_at"])} for t in ordered]
 
+    # --- preferences ---------------------------------------------------------
+
+    def get_preferences(self, user_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT payload_json FROM user_preferences WHERE user_id = ?", (user_id,)).fetchone()
+        return json.loads(row["payload_json"]) if row else {}
+
+    def save_preferences(self, user_id: str, values: dict[str, Any]) -> None:
+        with self.transaction() as conn:
+            if values:
+                conn.execute("INSERT OR REPLACE INTO user_preferences VALUES (?, ?)", (user_id, json.dumps(values)))
+            else:
+                conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
+
     # --- tasks ---------------------------------------------------------------
 
     def add_task(self, user_id: str, title: str, *, due_on: Optional[str] = None,
-                 source_thread_id: Optional[str] = None) -> dict[str, Any]:
+                 source_thread_id: Optional[str] = None, repeats: Optional[str] = None) -> dict[str, Any]:
         self._require_task_title(title)
         task_id = str(uuid.uuid4())
         with self.transaction() as conn:
             conn.execute(
-                """INSERT INTO tasks (task_id, user_id, title, due_on, source_thread_id, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (task_id, user_id, title, due_on, source_thread_id, _to_iso_us(_utc_now())),
+                """INSERT INTO tasks (task_id, user_id, title, due_on, source_thread_id, created_at, repeats, repeats_from)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (task_id, user_id, title, due_on, source_thread_id, _to_iso_us(_utc_now()), repeats, due_on),
             )
         return self.get_task(user_id, task_id)
 
@@ -1504,18 +1551,23 @@ class SQLiteMemoryRepository:
         return [dict(row) for row in rows]
 
     def update_task(self, user_id: str, task_id: str, *, title: Any = _UNSET, due_on: Any = _UNSET,
-                    status: Any = _UNSET) -> dict[str, Any]:
+                    status: Any = _UNSET, repeats: Any = _UNSET, advance: bool = False) -> dict[str, Any]:
+        """Change a task. `advance` moves a repeating task along without changing the date it repeats from."""
         current = self.get_task(user_id, task_id)
-        changes = {k: v for k, v in (("title", title), ("due_on", due_on), ("status", status)) if v is not _UNSET}
+        changes = {k: v for k, v in (("title", title), ("due_on", due_on), ("status", status), ("repeats", repeats)) if v is not _UNSET}
         if "title" in changes:
             self._require_task_title(changes["title"])
         new = current | changes
+        if "due_on" in changes and not advance:
+            new["repeats_from"] = changes["due_on"]
         if new["status"] != current["status"]:
             new["completed_at"] = _to_iso_us(_utc_now()) if new["status"] == "done" else None
         with self.transaction() as conn:
             conn.execute(
-                "UPDATE tasks SET title = ?, due_on = ?, status = ?, completed_at = ? WHERE user_id = ? AND task_id = ?",
-                (new["title"], new["due_on"], new["status"], new["completed_at"], user_id, task_id),
+                """UPDATE tasks SET title = ?, due_on = ?, status = ?, completed_at = ?, repeats = ?, repeats_from = ?
+                   WHERE user_id = ? AND task_id = ?""",
+                (new["title"], new["due_on"], new["status"], new["completed_at"], new["repeats"], new["repeats_from"],
+                 user_id, task_id),
             )
         return self.get_task(user_id, task_id)
 

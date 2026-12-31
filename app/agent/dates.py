@@ -106,7 +106,53 @@ def find_date(text: str, today: date) -> Optional[FoundDate]:
     return None
 
 
-def strip_date(text: str, found: Optional[FoundDate]) -> str:
+_REPEAT = re.compile(rf"\b(?:every\s+(?:(?P<weekday>{'|'.join(_WEEKDAYS)})s?|(?P<unit>day|weekday|week|month))|(?P<word>daily|weekly|monthly))\b", re.I)
+REPEATS = ("daily", "weekdays", "weekly", "monthly")
+
+
+@dataclass(frozen=True)
+class FoundRepeat:
+    repeats: str
+    first: date
+    start: int
+    end: int
+
+
+def find_repeat(text: str, today: date) -> Optional[FoundRepeat]:
+    """'every Monday', 'every weekday', 'monthly'... with the first day it falls on."""
+    m = _REPEAT.search(text)
+    if m is None:
+        return None
+    if m["weekday"]:
+        first = today + timedelta(days=(_WEEKDAYS.index(m["weekday"].lower()) - today.weekday()) % 7)
+        return FoundRepeat("weekly", first, m.start(), m.end())
+    repeats = {"day": "daily", "weekday": "weekdays", "week": "weekly", "month": "monthly"}.get((m["unit"] or "").lower()) or m["word"].lower()
+    first = today + timedelta(days=max(0, 7 - today.weekday())) if repeats == "weekdays" and today.weekday() > 4 else today
+    return FoundRepeat(repeats, first, m.start(), m.end())
+
+
+def next_due(repeats: str, start: date, due: date, today: date) -> date:
+    """The next occurrence after both the last due date and today, counted from `start` so the 31st stays the 31st."""
+    step = 0
+    while True:
+        step += 1
+        day = _add_months(start, step) if repeats == "monthly" else due + timedelta(days=step * (7 if repeats == "weekly" else 1))
+        if day > max(due, today) and (repeats != "weekdays" or day.weekday() < 5):
+            return day
+
+
+def read_task(text: str, today: date) -> tuple[str, Optional[date], Optional[str]]:
+    """Split 'Water the plants every Monday' into title, first due date and repeat."""
+    title, repeat = text.strip(), find_repeat(text, today)
+    if repeat:
+        title = strip_date(text, repeat)
+    found = find_date(title, today)
+    if found and found.start > 0 and found.end == len(title.rstrip(" .!")):
+        return strip_date(title, found), found.day, repeat.repeats if repeat else None
+    return (title, repeat.first, repeat.repeats) if repeat else (title, None, None)
+
+
+def strip_date(text: str, found: Optional[FoundDate | FoundRepeat]) -> str:
     if found is None:
         return text.strip()
     return re.sub(r"\s{2,}", " ", f"{text[:found.start]} {text[found.end:]}").strip(" ,.;:-")

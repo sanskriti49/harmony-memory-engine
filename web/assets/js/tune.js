@@ -18,12 +18,20 @@ function Suggestion({ s, app }) {
   </li>`;
 }
 
+export function Waiting({ items, app }) {
+  const [gone, setGone] = useState({});
+  const decide = async (w, keep) => { if (await app.review(w.id, keep)) setGone((g) => ({ ...g, [w.id]: keep ? "Kept" : "Skipped" })); };
+  return html`<ul class="waiting">${items.map((w) => html`<li key=${w.id}><${Dot} kind=${w.kind} /><span class="switch-text">${w.op === "removed" ? `Forget: ${readable(w.value)}` : readable(w.value)}${w.previous && html`<small>Instead of: ${readable(w.previous)}</small>`}</span>
+    ${gone[w.id] ? html`<small>${gone[w.id]}</small>` : html`<div class="row"><${Button} kind="outline" onClick=${() => decide(w, true)}>${w.op === "removed" ? "Forget" : "Keep"}<//><${Button} onClick=${() => decide(w, false)}>Skip<//></div>`}</li>`)}</ul>`;
+}
+
 export function TuneView({ app }) {
   const { tune } = app;
   useEffect(() => { app.refreshTune(); }, []);
   return html`<div class="page page-narrow">
     <header class="page-head"><h1>Tune-up</h1><${Button} kind="outline" disabled=${app.tuning} onClick=${app.refreshTune}>${app.tuning ? "Checking…" : "Check again"}<//></header>
-    <p class="lede">Harmony looks for memories that repeat, clash or have gone stale. Nothing changes until you say so.</p>
+    <p class="lede">I look for memories that repeat, clash or have gone stale. Nothing changes until you say so.</p>
+    ${tune?.waiting.length > 0 && html`<section class="waiting-group"><h2>Shall I keep these?</h2><${Waiting} items=${tune.waiting} app=${app} /></section>`}
     ${tune && (tune.suggestions.length ? html`<ul class="suggestions">${tune.suggestions.map((s) => html`<${Suggestion} key=${s.id} s=${s} app=${app} />`)}</ul>`
       : html`<div class="empty"><h3>All in tune</h3><p>${tune.reviewed ? `${plural(tune.reviewed, "memory", "memories")} checked, nothing to fix.` : "There's nothing to check yet."}</p></div>`)}
     ${tune?.gaps.length > 0 && html`<section class="gaps"><h2>Worth telling me</h2><ul>${tune.gaps.map((g) => html`<li key=${g.id}>

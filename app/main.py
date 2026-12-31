@@ -200,6 +200,7 @@ def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services
 def delete_all_memories(user_id: str, svc: Services = Depends(services)) -> dict:
     with svc.engine.user_lock(user_id):
         n = svc.engine.delete_all(user_id)
+        svc.repo.save_preferences(user_id, {})
         svc.assistant.forget_thread_state(user_id)
     return {"deleted_count": n}
 

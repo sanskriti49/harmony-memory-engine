@@ -7,19 +7,18 @@ from typing import Any, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validator
 
 from app.agent.curator import Curator
-from app.agent.dates import find_date
+from app.agent.dates import read_task
+from app.agent.tools import finish_task
 from app.llm.factory import DEFAULT_BASE_URLS
 from app.memory import manual
 from app.memory.contracts import MemoryRecord
+from app.preferences import Kind, Preferences, load_preferences, save_preferences
 from app.service import ModelSettingsError, Services, get_services
 
 router = APIRouter()
-
-Kind = Literal["fact", "preference", "communication_preference", "project", "goal", "event", "relationship", "other"]
-
 
 def memory_view(record: MemoryRecord) -> dict[str, Any]:
     return {
@@ -35,9 +34,59 @@ def memory_view(record: MemoryRecord) -> dict[str, Any]:
 # --- conversations -----------------------------------------------------------
 
 @router.get("/users/{user_id}/threads")
-def conversations(user_id: str, svc: Services = Depends(get_services)) -> list[dict]:
-    """Conversations still held in process memory. Text is never written to disk."""
-    return svc.repo.conversations(user_id)
+def conversations(user_id: str, q: str = "", svc: Services = Depends(get_services)) -> list[dict]:
+    """Conversations still held in process memory. Text is never written to disk. `q` searches titles and messages."""
+    return svc.repo.conversations(user_id, query=q[:200])
+
+
+class ThreadEdit(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    title: Optional[str] = Field(default=None, max_length=80)
+    pinned: Optional[bool] = None
+
+
+@router.patch("/threads/{thread_id}")
+def label_conversation(thread_id: str, body: ThreadEdit, svc: Services = Depends(get_services)) -> dict:
+    """Rename or pin a conversation. An empty title goes back to the first message."""
+    changes = body.model_dump(exclude={"user_id"}, exclude_none=True)
+    if "title" in changes:
+        changes["title"] = " ".join(changes["title"].split())
+    svc.repo.label_thread(body.user_id, thread_id, **changes)
+    return {"ok": True}
+
+
+@router.delete("/threads/{thread_id}")
+def delete_conversation(thread_id: str, user_id: str, svc: Services = Depends(get_services)) -> dict:
+    """Delete the text of a conversation. What was learned from it stays until it is forgotten."""
+    if svc.repo.thread_owner(thread_id) != user_id:
+        raise HTTPException(404, "thread not found")
+    with svc.engine.user_lock(user_id):
+        svc.repo.drop_conversation(user_id, thread_id)
+        svc.assistant.checkpointer.delete_thread(thread_id)
+    return {"ok": True}
+
+
+# --- preferences ---------------------------------------------------------------
+
+@router.get("/users/{user_id}/preferences")
+def get_preferences(user_id: str, svc: Services = Depends(get_services)) -> Preferences:
+    return load_preferences(svc.repo, user_id)
+
+
+@router.patch("/users/{user_id}/preferences")
+def change_preferences(user_id: str, body: dict[str, Any], svc: Services = Depends(get_services)) -> Preferences:
+    """Change any of the settings. The rest stay as they are."""
+    with svc.engine.user_lock(user_id):
+        try:
+            return save_preferences(svc.repo, user_id, body)
+        except ValidationError:
+            raise HTTPException(422, "One of those settings isn't valid.") from None
+
+
+@router.delete("/users/{user_id}/preferences")
+def reset_preferences(user_id: str, svc: Services = Depends(get_services)) -> Preferences:
+    svc.repo.save_preferences(user_id, {})
+    return Preferences()
 
 
 @router.get("/threads/{thread_id}/messages")
@@ -154,7 +203,20 @@ class TuneAction(BaseModel):
 @router.post("/users/{user_id}/tune-up")
 def tune_up(user_id: str, svc: Services = Depends(get_services)) -> dict:
     curator = Curator(svc.engine, svc.llm, model=svc.cfg.llm_reconciliation_model or None)
-    return curator.run(user_id, datetime.now(timezone.utc))
+    return {**curator.run(user_id, datetime.now(timezone.utc)), "waiting": svc.engine.reviews.waiting(user_id)}
+
+
+class Decision(BaseModel):
+    keep: bool
+
+
+@router.post("/users/{user_id}/reviews/{review_id}")
+def review(user_id: str, review_id: str, body: Decision, svc: Services = Depends(get_services)) -> dict:
+    """Keep or discard something Harmony asked to remember."""
+    result = svc.engine.reviews.decide(user_id, review_id, body.keep)
+    if result is None:
+        raise HTTPException(409, "That can't be saved any more, because what it came from has changed.")
+    return {"ok": True, "memory_id": result.get("memory_id")}
 
 
 @router.post("/users/{user_id}/tune-up/apply")
@@ -190,16 +252,22 @@ def dismiss(user_id: str, suggestion_id: str, svc: Services = Depends(get_servic
 
 # --- tasks -------------------------------------------------------------------
 
+Repeats = Literal["daily", "weekdays", "weekly", "monthly"]
+
+
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=240)
     due_on: Optional[date] = None
     today: Optional[date] = None
+    repeats: Optional[Repeats] = None
 
 
 class TaskEdit(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=240)
     due_on: Optional[date] = None
     status: Optional[Literal["open", "done"]] = None
+    repeats: Optional[Repeats] = None
+    today: Optional[date] = None
 
 
 @router.get("/users/{user_id}/tasks")
@@ -210,12 +278,13 @@ def list_tasks(user_id: str, svc: Services = Depends(get_services)) -> list[dict
 @router.post("/users/{user_id}/tasks", status_code=201)
 def add_task(user_id: str, body: TaskIn, svc: Services = Depends(get_services)) -> dict:
     """Accepts a date inside the title ("Call Ana next Friday") when `due_on` is not given."""
-    title, due_on = body.title.strip(), body.due_on
+    title, due_on, repeats = body.title.strip(), body.due_on, body.repeats
     if due_on is None:
-        found = find_date(title, body.today or date.today())
-        if found and found.end == len(title.rstrip(" .!")) and found.start > 0:
-            title, due_on = title[:found.start].strip(" ,.-"), found.day
-    return svc.repo.add_task(user_id, title, due_on=due_on.isoformat() if due_on else None)
+        title, due_on, found = read_task(title, body.today or date.today())
+        repeats = repeats or found
+    if repeats and due_on is None:
+        due_on = body.today or date.today()
+    return svc.repo.add_task(user_id, title, due_on=due_on.isoformat() if due_on else None, repeats=repeats)
 
 
 @router.patch("/users/{user_id}/tasks/{task_id}")
@@ -223,6 +292,10 @@ def edit_task(user_id: str, task_id: str, body: TaskEdit, svc: Services = Depend
     changes: dict[str, Any] = {k: v for k in ("title", "status") if (v := getattr(body, k)) is not None}
     if "due_on" in body.model_fields_set:
         changes["due_on"] = body.due_on.isoformat() if body.due_on else None
+    if "repeats" in body.model_fields_set:
+        changes["repeats"] = body.repeats
+    if changes == {"status": "done"}:
+        return finish_task(svc.repo, user_id, svc.repo.get_task(user_id, task_id), body.today or date.today())
     return svc.repo.update_task(user_id, task_id, **changes)
 
 

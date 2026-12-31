@@ -1,4 +1,4 @@
-import { html, useState, Icon, cx, dayLabel, daysFromToday, isoDay, lastDay, readable } from "./lib.js";
+import { html, useState, REPEATS, Icon, cx, dayLabel, daysFromToday, isoDay, lastDay, readable } from "./lib.js";
 import { api } from "./api.js";
 import { Button, Dot, IconButton } from "./ui.js";
 
@@ -14,12 +14,14 @@ function Task({ task, app }) {
   const rename = () => { setEditing(false); const t = title.trim(); if (t && t !== task.title) edit({ title: t }); else setTitle(task.title); };
   const late = !done && task.due_on && daysFromToday(task.due_on) < 0;
   return html`<li class=${cx("task", done && "is-done")}>
-    <button type="button" class="tick" role="checkbox" aria-checked=${done} aria-label=${`${done ? "Reopen" : "Finish"}: ${task.title}`} onClick=${() => edit({ status: done ? "open" : "done" })}>${done && html`<${Icon} name="check" size=${16} />`}</button>
+    <button type="button" class="tick" role="checkbox" aria-checked=${done} aria-label=${`${done ? "Reopen" : "Finish"}: ${task.title}`} onClick=${() => (done ? edit({ status: "open" }) : app.finishTask(task))}>${done && html`<${Icon} name="check" size=${16} />`}</button>
     ${editing ? html`<input class="task-edit" aria-label="Task title" maxlength="240" value=${title} ref=${(el) => el && document.activeElement !== el && el.focus()} onInput=${(e) => setTitle(e.target.value)}
         onBlur=${rename} onKeyDown=${(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { setTitle(task.title); setEditing(false); } }} />`
       : html`<button type="button" class="task-title" disabled=${done} title="Rename" onClick=${() => setEditing(true)}>${task.title}</button>`}
     ${!done && html`<label class=${cx("due", late && "is-late")}>${late && html`<${Icon} name="tasks" size=${14} />`}${task.due_on ? `${late ? "Was due " : ""}${dayLabel(task.due_on)}` : "Set date"}
-      <input type="date" aria-label=${`Due date for ${task.title}`} value=${task.due_on || ""} onClick=${(e) => e.target.showPicker?.()} onChange=${(e) => edit({ due_on: e.target.value || null })} /></label>`}
+      <input type="date" aria-label=${`Due date for ${task.title}`} value=${task.due_on || ""} onClick=${(e) => e.target.showPicker?.()} onChange=${(e) => edit({ due_on: e.target.value || null })} /></label>
+      <label class=${cx("due", !task.repeats && "is-faint")} title="Repeat"><${Icon} name="repeat" size=${15} />${task.repeats && html`<span class="due-text">${REPEATS[task.repeats]}</span>`}
+        <select aria-label=${`Repeat ${task.title}`} value=${task.repeats || ""} onChange=${(e) => edit({ repeats: e.target.value || null, ...(e.target.value && !task.due_on ? { due_on: isoDay() } : {}) })}><option value="">Doesn't repeat</option>${Object.entries(REPEATS).map(([id, name]) => html`<option value=${id}>${name}</option>`)}</select></label>`}
     <${IconButton} icon="trash" label=${`Delete ${task.title}`} onClick=${() => app.act(() => api.deleteTask(app.user.id, task.task_id), null, "tasks")} />
   </li>`;
 }
@@ -37,7 +39,7 @@ export function TasksView({ app }) {
   };
   return html`<div class="page page-narrow">
     <header class="page-head"><h1>Tasks</h1><${Button} kind="outline" onClick=${() => { app.go("chat"); app.send("Plan my day"); }} disabled=${app.chat.busy}>Plan my day<//></header>
-    <form class="add-task" onSubmit=${add}><input id="new-task" maxlength="240" aria-label="New task" placeholder="Call the plumber next Friday" value=${title} onInput=${(e) => setTitle(e.target.value)} />
+    <form class="add-task" onSubmit=${add}><input id="new-task" maxlength="240" aria-label="New task" placeholder="Water the plants every Monday" value=${title} onInput=${(e) => setTitle(e.target.value)} />
       <${Button} kind="primary" type="submit" disabled=${!title.trim()}>Add<//></form>
     ${groups.filter(([, items]) => items.length).map(([name, items]) => html`<section key=${name} class="task-group"><h2>${name}</h2><ul>${items.map((t) => html`<${Task} key=${t.task_id} task=${t} app=${app} />`)}</ul></section>`)}
     ${!open.length && app.ready && html`<div class="empty"><h3>Nothing to do</h3><p>Add a task here, or say “remind me to…” in any chat.</p></div>`}

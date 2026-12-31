@@ -1,7 +1,8 @@
-// Runs before first paint so a saved theme never flashes.
+// Runs before first paint so saved looks never flash.
 (() => {
   try {
-    const theme = localStorage.getItem("harmony.theme");
-    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  } catch { /* storage unavailable: follow the system */ }
+    const root = document.documentElement.dataset, theme = localStorage.getItem("harmony.theme");
+    if (theme === "light" || theme === "dark") root.theme = theme;
+    Object.assign(root, JSON.parse(localStorage.getItem("harmony.look")) || {});
+  } catch { /* storage unavailable: use the defaults */ }
 })();

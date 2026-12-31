@@ -41,7 +41,8 @@ def describe_learning(svc: Services, user_id: str, report: Optional[dict]) -> di
             changes.append(change)
     withheld = sorted({r["reason"].rsplit(":", 1)[-1] for r in report.get("rejected", [])
                        if str(r.get("reason", "")).startswith("privacy")})
-    return {"changes": changes, "withheld": withheld, "error": report.get("error")}
+    waiting = svc.engine.reviews.waiting(user_id, only=report["waiting"]) if report.get("waiting") else []
+    return {"changes": changes, "waiting": waiting, "withheld": withheld, "error": report.get("error")}
 
 
 def _wait_for_learning(svc: Services, user_id: str, message_id: str, trace_id: Optional[str]) -> Iterator[Optional[dict]]:

@@ -67,7 +67,10 @@ def run_agent(llm: Any, messages: list[dict[str, Any]], ctx: ToolContext, *,
     offered = {tool.name for tool in tools}
     specs = [tool.spec() for tool in tools]
     today = f"{ctx.today.strftime('%A')}, {ctx.today.isoformat()}"
-    convo = [{**messages[0], "content": messages[0]["content"] + "\n\n" + AGENT_PROMPT.format(today=today)},
+    prompt = AGENT_PROMPT.format(today=today)
+    if ctx.disabled:
+        prompt += f"\nThe user has turned these abilities off in Settings: {', '.join(sorted(ctx.disabled))}. Say so if asked for one."
+    convo = [{**messages[0], "content": messages[0]["content"] + "\n\n" + prompt},
              *messages[1:]]
     result = AgentResult("")
     for round_index in range(MAX_ROUNDS + 1):
