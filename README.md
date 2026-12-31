@@ -4,7 +4,7 @@
 
 Harmony is a personal assistant that remembers. It learns lasting facts and preferences as you chat, brings back only the ones that matter to the message in front of it, and lets you see, change or erase everything it knows.
 
-![Harmony's welcome screen, with a ring showing 14 memories grouped by kind](docs/images/welcome.png)
+![Harmony's home page: the name drawn in twin lines, with a colourful ring as its letter o](docs/images/home.png)
 
 It runs on your own computer with no account or API key. Connect a language model (Gemini, Groq, OpenAI, Ollama or any OpenAI-style server) when you want open-ended writing.
 
@@ -47,6 +47,7 @@ Try this:
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. |
 | **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday"), beside the dated memories coming up. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
+| **Home page** | Scroll to see how it works. The ring in the logo grows and shows each step. Click the logo to come back to it. |
 | **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. |
 
 ![The Memory screen previewing which memories a question about coffee would recall](docs/images/memory.png)

@@ -1,4 +1,4 @@
-import { html, useEffect, useMemo, useRef, useState, Icon, cx, dayLabel, isoDay, kindOf, readable } from "./lib.js";
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState, Icon, cx, dayLabel, isoDay, kindOf, readable } from "./lib.js";
 import { api } from "./api.js";
 import { PAGES } from "./sidebar.js";
 import { SECTIONS } from "./settings.js";
@@ -10,7 +10,7 @@ const words = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
 export function Palette({ app, onClose }) {
   const [query, setQuery] = useState(""), [at, setAt] = useState(0), [found, setFound] = useState([]);
   const dialog = useRef(), list = useRef();
-  useEffect(() => { dialog.current.showModal(); }, []);
+  useLayoutEffect(() => { dialog.current.showModal(); }, []);
   const q = query.trim();
   useEffect(() => {
     setAt(0);
@@ -26,6 +26,7 @@ export function Palette({ app, onClose }) {
       { label: "New private chat", icon: "lock", hint: "Memory off", run: () => app.startChat(true) },
       ...app.commands.map((c) => ({ label: c.label, icon: c.mine ? "bolt" : "chat", hint: c.mine ? "Shortcut" : "", run: () => app.runPrompt(c.prompt) })),
       ...Object.entries(PAGES).map(([id, p]) => ({ label: p.label, icon: id, hint: p.about, run: () => app.go(id) })),
+      { label: "Home page", icon: "memory", hint: "What Harmony is", run: () => app.go("home") },
       { label: app.collapsed ? "Expand sidebar" : "Collapse sidebar", icon: "sidebar", hint: "Ctrl B", run: app.toggleSidebar },
       { label: app.dark ? "Light theme" : "Dark theme", icon: app.dark ? "sun" : "moon", run: () => app.setTheme(app.dark ? "light" : "dark") },
       ...Object.entries(SECTIONS).map(([id, s]) => ({ label: s.label, icon: "settings", hint: "Settings", more: s.about, run: () => app.go(`settings/${id}`) })),
@@ -38,7 +39,7 @@ export function Palette({ app, onClose }) {
       ["Tasks", app.tasks.filter((t) => t.status === "open" && fits(t.title)).slice(0, 5).map((t) => ({ label: t.title, icon: "tasks", hint: t.due_on ? dayLabel(t.due_on) : "", run: () => app.go("tasks") }))],
       ["Chats", found.slice(0, 5).map((t) => ({ label: t.title, icon: "chat", hint: t.excerpt && t.excerpt !== t.title ? t.excerpt : "", run: () => app.openThread(t.thread_id) }))],
       ["", [
-        { label: `Ask: ${q}`, icon: "send", run: () => { app.startChat(); setTimeout(() => app.send(q)); } },
+        { label: `Ask: ${q}`, icon: "send", run: () => app.ask(q) },
         { label: `Add task: ${q}`, icon: "check", run: () => app.act(() => api.addTask(app.user.id, { title: q, today: isoDay() }), "Task added", "tasks") },
       ]],
     ];

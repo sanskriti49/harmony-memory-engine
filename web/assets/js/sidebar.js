@@ -1,5 +1,6 @@
 import { html, useState, Icon, cx, dayLabel, daysFromToday, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
+import { Brand } from "./logo.js";
 import { modelName } from "./settings.js";
 import { Button, Confirm, IconButton, Menu } from "./ui.js";
 
@@ -72,12 +73,12 @@ export function Sidebar({ app }) {
   const pages = prefs.nav_order.filter((id) => !prefs.nav_hidden.includes(id));
   const others = app.profiles.filter((p) => p !== app.user.name);
   return html`<nav class="sidebar" aria-label="Main" style=${{ "--side-width": `${width}px` }}>
-    <div class="side-head"><div class="brand"><img src="/assets/icon.svg" width="28" height="28" alt="" /><span>${prefs.assistant_name}</span></div>
+    <div class="side-head"><a class="brand" href="#home" title="Home page" aria-label="Home page"><${Brand} name=${prefs.assistant_name} /></a>
       <${IconButton} icon="sidebar" class="collapse" label=${collapsed ? "Expand sidebar (Ctrl B)" : "Collapse sidebar (Ctrl B)"} aria-expanded=${!collapsed} onClick=${app.toggleSidebar} /></div>
     <div class="side-actions"><${Button} kind="primary" icon="plus" class="new-chat" title="New chat" onClick=${app.startChat}><span class="side-label">New chat</span><//>
       <${IconButton} icon="search" label="Search and commands (Ctrl K)" onClick=${app.openPalette} /></div>
     <ul class="nav">${pages.map((id) => html`<li key=${id}><a href=${`#${id}`} title=${collapsed ? PAGES[id].label : undefined} aria-current=${app.view === id ? "page" : undefined} onClick=${() => app.go(id)}>
-      <${Icon} name=${id} /><span class="side-label">${PAGES[id].label}</span>${counts[id] > 0 && html`<span class="count">${counts[id]}</span>`}</a></li>`)}</ul>
+      ${app.view === id && html`<span class="nav-pill"></span>`}<${Icon} name=${id} /><span class="side-label">${PAGES[id].label}</span>${counts[id] > 0 && html`<span class="count">${counts[id]}</span>`}</a></li>`)}</ul>
     <div class="side-scroll">${!collapsed && html`${prefs.show_up_next && html`<${UpNext} app=${app} />`}${prefs.show_chats && html`<${Chats} app=${app} />`}`}</div>
     <${Menu} label=${`${app.user.name}: profile and settings`} class="account" above items=${[
       ...others.slice(0, 5).map((name) => ({ label: `Switch to ${name}`, icon: "user", run: () => app.switchUser(name) })),

@@ -1,5 +1,8 @@
 import { html, render, useCallback, useEffect, useRef, useState, cx, dayLabel, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
+import { HomeView } from "./home.js";
+import { Brand } from "./logo.js";
+import { moveKind, swap } from "./motion.js";
 import { ChatView, STEPS, TOOLS } from "./chat.js";
 import { MemoryView } from "./memory.js";
 import { TasksView } from "./tasks.js";
@@ -9,12 +12,12 @@ import { Sidebar } from "./sidebar.js";
 import { Palette } from "./palette.js";
 import { IconButton } from "./ui.js";
 
-const VIEWS = { chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView, settings: SettingsView };
+const VIEWS = { home: HomeView, chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView, settings: SettingsView };
 const EMPTY_MAP = { memories: [], links: [] };
 let nextId = 1;
 const newChat = (guest = false) => ({ key: nextId++, threadId: null, messages: [], guest, saving: true, busy: false });
 const userId = (name) => name.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "me";
-const readPlace = () => { const [view, section = ""] = location.hash.slice(1).split("/"); return VIEWS[view] ? { view, section } : { view: "chat", section: "" }; };
+const readPlace = () => { const [view, section = ""] = location.hash.slice(1).split("/"); return VIEWS[view] ? { view, section } : { view: view ? "chat" : "home", section: "" }; };
 const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], accent: "ink",
   text_size: "medium", density: "comfortable", start_view: "chat", nav_order: ["chat", "memory", "tasks", "tune"], nav_hidden: [], show_up_next: true, show_chats: true, shortcuts: [] };
 const COMMANDS = [
@@ -36,7 +39,7 @@ function App() {
   const [selected, setSelected] = useState(null), [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState(null);
-  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), abort = useRef(null), prefsRef = useRef(prefs), landed = useRef(!location.hash);
+  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), abort = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
   current.current = user.id;
   chatRef.current = chat;
   mapRef.current = map;
@@ -44,8 +47,15 @@ function App() {
 
   const toast = useCallback((text) => setNotice({ text, id: nextId++ }), []);
   useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(null), 4500); return () => clearTimeout(t); }, [notice]);
-  useEffect(() => { const on = () => setPlace(readPlace()); addEventListener("hashchange", on); return () => removeEventListener("hashchange", on); }, []);
-  const go = (to) => { location.hash = to; setPlace(readPlace()); setMenu(false); };
+  /** Follow the address bar, animating from the page being left to the one being opened. */
+  const follow = useCallback(() => {
+    const from = place.current, to = readPlace();
+    if (from.view === to.view && from.section === to.section) { setMenu(false); return; }
+    place.current = to;
+    swap(() => { setPlace(to); setMenu(false); }, moveKind(from, to));
+  }, []);
+  useEffect(() => { addEventListener("hashchange", follow); return () => removeEventListener("hashchange", follow); }, []);
+  const go = (to) => { location.hash = to; follow(); };
   useEffect(() => { const media = matchMedia("(prefers-color-scheme: dark)"), on = () => setSystemDark(media.matches); media.addEventListener("change", on); return () => media.removeEventListener("change", on); }, []);
   const dark = theme === "dark" || (theme === "system" && systemDark);
   const setTheme = (t) => {
@@ -84,7 +94,7 @@ function App() {
   useEffect(() => {
     setReady(false); setMap(EMPTY_MAP); setTasks([]); setThreads([]); setTune(null); setSelected(null); setChat(newChat());
     const id = user.id;
-    Promise.all([refresh(), load(id, api.prefs, (p) => { setPrefsState(p); if (landed.current && p.start_view !== "chat") go(p.start_view); landed.current = false; }).catch((e) => toast(e.message))])
+    Promise.all([refresh(), load(id, api.prefs, setPrefsState).catch((e) => toast(e.message))])
       .then(() => { if (current.current === id) setReady(true); });
   }, [user.id]);
   useEffect(() => { api.model().then(setModel).catch((e) => toast(e.message)); }, []);
@@ -106,11 +116,14 @@ function App() {
   const patchMessage = (key, id, change) => setChat((c) => (c.key !== key ? c
     : { ...c, messages: c.messages.map((m) => (m.id === id ? { ...m, ...(typeof change === "function" ? change(m) : change) } : m)) }));
 
-  const send = async (text, label = text) => {
-    const { key, threadId, guest, busy } = chatRef.current;
-    if (busy) return;
+  const send = async (text, label = text, into = chatRef.current) => {
+    const { key, threadId, guest, busy, messages: before } = into;
+    if (busy || sending.current === key) return;
+    sending.current = key;
     const mine = { id: nextId++, role: "user", text: label }, bot = nextId++;
-    setChat((c) => ({ ...c, busy: true, messages: [...c.messages, mine, { id: bot, role: "bot", pending: true }] }));
+    const begin = () => { sending.current = null; setChat((c) => ({ ...c, busy: true, messages: [...c.messages, mine, { id: bot, role: "bot", pending: true }] })); };
+    // The first message turns the welcome screen into a conversation, so that change is animated.
+    if (before.length) begin(); else await new Promise((done) => { swap(() => { begin(); done(); }, "talk"); });
     const patch = (change) => patchMessage(key, bot, change);
     const fail = (message) => patch({ pending: false, failed: true, text: message, retry: () => {
       setChat((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== bot && m.id !== mine.id) })); setTimeout(() => sendRef.current(text, label));
@@ -158,7 +171,7 @@ function App() {
       if (current.current !== owner) return;
       const visible = t.messages.filter((m) => m.content).map((m) => ({ id: nextId++, role: m.role === "user" ? "user" : "bot", text: m.content }));
       if (t.clarification) visible.push({ id: nextId++, role: "bot", text: t.clarification.question, clarification: t.clarification });
-      setChat({ ...newChat(t.guest), threadId: id, saving: t.saving_enabled, messages: visible });
+      swap(() => setChat({ ...newChat(t.guest), threadId: id, saving: t.saving_enabled, messages: visible }), "talk");
       go("chat");
     } catch (e) { toast(e.message); }
   };
@@ -179,7 +192,9 @@ function App() {
     deleteThread: async (id) => { if (await act(() => api.deleteThread(user.id, id), "Chat deleted", "threads") && chatRef.current.threadId === id) setChat(newChat()); },
     toast, go, act, refresh, refreshTune, send, setSelected, setDraft, setModel,
     setGuest: (guest) => setChat((c) => ({ ...c, guest })),
-    startChat: (guest) => { setChat(newChat(guest === true)); go("chat"); },
+    startChat: (guest) => { swap(() => setChat(newChat(guest === true)), "talk"); go("chat"); },
+    /** Ask something in a chat of its own. */
+    ask: (text) => { const fresh = newChat(); swap(() => setChat(fresh), "enter"); go("chat"); sendRef.current(text, text, fresh); },
     compose: (text) => { setDraft(text); go("chat"); },
     openMemory: (id) => { if (map.memories.some((m) => m.memory_id === id)) { setSelected(id); go("memory"); } else toast("That memory has been forgotten."); },
     forget: (id) => act(() => api.forget(user.id, id), "Forgotten").then((ok) => { if (ok) setChat((c) => (c.guest ? c : newChat())); return ok; }),
@@ -194,13 +209,15 @@ function App() {
     },
   };
   const View = VIEWS[view];
+  const extras = html`${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
+    <div class=${cx("toasts", view === "chat" && "is-top")} role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>`;
+  if (view === "home") return html`<${HomeView} app=${app} />${extras}`;
   return html`<div class=${cx("shell", menu && "menu-open", collapsed && "is-collapsed")}>
     <${Sidebar} app=${{ ...app, collapsed: collapsed && !menu }} />
     <div class="scrim" onClick=${() => setMenu(false)}></div>
-    <div class="topbar"><${IconButton} icon="menu" label="Menu" onClick=${() => setMenu(true)} /><strong>${prefs.assistant_name}</strong><${IconButton} icon="plus" label="New chat" onClick=${app.startChat} /></div>
+    <div class="topbar"><${IconButton} icon="menu" label="Menu" onClick=${() => setMenu(true)} /><a class="brand" href="#home" aria-label="Home page"><${Brand} name=${prefs.assistant_name} /></a><${IconButton} icon="plus" label="New chat" onClick=${app.startChat} /></div>
     <main class="main">${html`<${View} app=${app} />`}</main>
-    ${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
-    <div class=${cx("toasts", view === "chat" && "is-top")} role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>
+    ${extras}
   </div>`;
 }
 
