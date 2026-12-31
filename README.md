@@ -43,8 +43,9 @@ Try this:
 
 | | |
 |---|---|
-| **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
+| **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. Its colour key shows what is known of each kind, and a card asks for one thing still missing. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. **Delete all** clears every memory and keeps your tasks and settings. |
+| **Languages** | Chat in any language your model knows. "Remember", "forget", "don't save this" and the privacy rules work in English, Hindi, Hinglish and Spanish. Memories are saved in English. |
 | **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday"), beside the dated memories coming up. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
 | **Home page** | Scroll to see how it works. The ring in the logo grows and shows each step. Click the logo to come back to it. |
@@ -132,7 +133,7 @@ Headings use Tomato Grotesk when it is available and Archivo otherwise. Tomato G
 
 - **Retrieve:** Active, unexpired, same-user records are scored with vectorized local embeddings (`content` + `applies_when` scope + slot overlap), without fixed domain taxonomies. Explicit current-turn instructions override remembered defaults.
 - **Learn and update:** Fresh user-authored text grounds each atomic proposal. `_verify_mutation_target` and EOL status repair reject mismatched aliases and preserve unrelated siblings. External adjudication runs outside `user_lock` under SQLite optimistic concurrency (`revision`).
-- **Forget and privacy:** Sensitive categories (health, finances, religion, children, credentials) are blocked across values and nested metadata. Sticky `guest:true` threads and `/memory-opt-out` block persistence, and deletion retires short-term context plus pending SQLite extraction jobs to prevent resurrection.
+- **Forget and privacy:** Sensitive categories (health, finances, religion, children, credentials) are blocked across values and nested metadata. Sticky `guest:true` threads and `/memory-opt-out` block persistence, and deletion retires short-term context plus pending SQLite extraction jobs to prevent resurrection. The rules cover English, Hindi, Hinglish and Spanish, and can miss unusual wording or other languages.
 
 ## REST API
 

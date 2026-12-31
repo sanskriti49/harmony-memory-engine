@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+from app.memory import languages
+
 Intent = Literal["inspect", "forget", "forget_all", "decline_store", "thread_no_store", "remember", "chat"]
 
 _LEAD = r"(?:^|[.!?;,]\s*|\b(?:and|also|ok(?:ay)?|so|hey|hi|please|now|just)\s+)"
@@ -55,6 +57,7 @@ class TurnIntent:
     target: str = ""
     also_thread_no_store: bool = False
     has_other_content: bool = False
+    lang: str = languages.EN
 
 
 def _strip_command(text: str, m: re.Match) -> str:
@@ -63,6 +66,23 @@ def _strip_command(text: str, m: re.Match) -> str:
 
 
 def classify(text: str) -> TurnIntent:
+    """The command in a message. Another language's rules go first when the message is written in it, and
+    otherwise get a look at whatever English makes nothing of, as in "olvídalo"."""
+    lang = languages.spoken(text)
+    if lang != languages.EN:
+        return _elsewhere(text, (lang,)) or _classify_english(text)
+    found = _classify_english(text)
+    return found if found.intent != "chat" else _elsewhere(text, (languages.HINGLISH, languages.SPANISH)) or found
+
+
+def _elsewhere(text: str, langs: tuple[str, ...]) -> Optional[TurnIntent]:
+    for lang in langs:
+        if found := languages.command(text, lang):
+            return TurnIntent(found.intent, target=found.target, has_other_content=found.has_other_content, lang=lang)  # type: ignore[arg-type]
+    return None
+
+
+def _classify_english(text: str) -> TurnIntent:
     t = text.strip()
     no_store = bool(THREAD_NO_STORE.search(t))
     if INSPECT.search(t):
@@ -110,8 +130,10 @@ def parse_target(target: str) -> tuple[str, bool, bool]:
 
 def parse_choice(reply: str, n_options: int) -> Optional[list[int]]:
     """Map a clarification reply to option indexes; [] = cancel; None = not understood."""
-    r = reply.strip().lower()
+    r = languages.choice(reply).strip().lower()
     r = r.strip(" .!?")
+    if n_options == 1 and re.fullmatch(r"(?:yes|yeah|yep|yup|sure|ok(?:ay)?|do it)(?:,? please)?", r):
+        return [0]
     if re.fullmatch(r"(?:none|neither|cancel|never\s*mind|nevermind|nothing|keep (?:them|it|both)|no)(?:,? thanks)?", r):
         return []
     if re.fullmatch(r"(?:(?:forget|delete)\s+)?(?:both|all(?:\s+of\s+them)?|every\s*one|everything)(?:,? please)?", r):

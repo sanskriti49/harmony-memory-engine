@@ -36,9 +36,12 @@ _POLARITY = re.compile(r"\b(?:the user|likes?|loves?|enjoys?|prefers?|dislikes?|
 GAPS = [
     ("identity.name", r"^identity\.name|\bname\b", "What should I call you?", "My name is "),
     ("residence", r"residence|city|location|\blives? in\b", "Where are you based? It helps with weather, travel and places nearby.", "I live in "),
-    ("work", r"^work\.|^education\.|\bworks?\b|\bstud(?:y|ies)\b", "What do you do?", "I work as "),
+    ("work", r"^work\.|^education\.|\bworks?\b|\bstud(?:y|ies|ying|ents?)\b", "What do you do?", "I work as "),
     ("style", r"communication_preference", "How do you like your answers: short, detailed, bullet points?", "Keep your answers "),
     ("goal", r"^goal\.|^project\.", "What are you working towards at the moment?", "I'm trying to "),
+    ("likes", r"^\S+ preference\b", "What do you love doing or eating? Suggestions get better with every one.", "I love "),
+    ("people", r"^\S+ relationship\b", "Who do you mention most, like a best friend or a flatmate?", "My best friend is "),
+    ("date", r"^\S+ event\b", "Is there a date coming up that I should keep in mind?", "Remember this date: "),
 ]
 
 

@@ -6,6 +6,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.memory.languages import private_topics
+
 PROHIBITED = ("health", "financial", "religion", "children", "credentials")
 
 
@@ -108,7 +110,8 @@ def lexicon_categories(text: str) -> list[str]:
     plain = unicodedata.normalize("NFKC", text or "")
     plain = "".join(ch for ch in plain if unicodedata.category(ch) != "Cf")
     plain = _NAMED.sub("name:", plain)
-    return [cat for cat, rx in _COMPILED.items() if rx.search(plain)]
+    elsewhere = private_topics(plain)
+    return [cat for cat, rx in _COMPILED.items() if cat in elsewhere or rx.search(plain)]
 
 
 def check_persistable(fields: list[str], model_labels: list[str] | None = None) -> PolicyDecision:

@@ -277,7 +277,7 @@ def _text(description: str) -> dict:
 
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
     Tool("search_memory", "Search everything saved about the user. Use when the answer depends on a personal fact "
-         "that is not already in the notes.", {"query": _text("What to look for, in plain words")}, search_memory, "read"),
+         "that is not already in the notes.", {"query": _text("What to look for, in plain English words, as memories are saved in English")}, search_memory, "read"),
     Tool("briefing", "Overdue and upcoming tasks, dated plans and active goals. Use for planning a day or week.",
          {}, briefing, "read"),
     Tool("list_tasks", "List the user's tasks.",

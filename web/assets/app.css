@@ -197,6 +197,9 @@ textarea { resize: vertical; display: block; }
 .private-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 9px; font-size: 14px; font-weight: 560; color: var(--ink-2); }
 .private-toggle:hover:not(:disabled) { background: var(--soft); }
 .private-toggle.is-on, .private-toggle.is-on:hover:not(:disabled) { background: var(--ink); color: var(--invert); opacity: 1; }
+.model-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 36px; margin-inline: auto 6px; padding: 0 10px; border-radius: 9px; font-size: 14px; color: var(--ink-2); }
+.model-chip:hover { background: var(--soft); color: var(--ink); }
+.model-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .model-chip .icon, .composer-row > :is(.private-toggle, .send) { flex: none; }
 .send { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); color: var(--on-accent); }
 .send:disabled { background: var(--soft); color: var(--ink-2); opacity: 1; }
 .welcome { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 5vw, 72px); width: min(100% - 40px, 1000px); margin-inline: auto; padding: 24px 0; }
@@ -210,6 +213,10 @@ textarea { resize: vertical; display: block; }
 .aside { padding: 24px 24px 24px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .aside h2 { margin-top: 6px; font-size: 16px; }
 .aside > p { font-size: 15px; text-align: center; padding-inline: 12px; }
+.aside .legend { gap: 2px; } .aside .legend button { padding: 0 10px; gap: 7px; }
+.aside > .text-btn { align-self: center; }
+.ask-me { display: grid; gap: 8px; margin-top: 8px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 14px; animation: arrive .35s ease-out both; }
+.ask-me h2 { margin: 0; font-size: 14px; color: var(--ink-2); } .ask-me p { line-height: 1.4; } .ask-me .row { margin-top: 2px; } .ask-me .btn { min-height: 36px; font-size: 14px; }
 .recalled button { display: flex; gap: 10px; width: 100%; padding: 8px; border-radius: 9px; line-height: 1.35; font-size: 15px; }
 .recalled button:hover { background: var(--soft); }
 .recalled .dot { margin-top: 5px; } .recalled span { display: grid; }
