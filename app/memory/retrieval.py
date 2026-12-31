@@ -60,6 +60,7 @@ class RetrievalOutcome:
     selected: list[Selected]
     considered: int
     trace: dict
+    ranked: list[Selected] = field(default_factory=list)
 
 
 def is_standing(rec: MemoryRecord) -> bool:
@@ -266,7 +267,8 @@ def retrieve(
         if s.memory.memory_id not in chosen_ids
     ][:3]
     trace["prompt_tokens_est"] = TOKEN_BUDGET - budget
-    return RetrievalOutcome(chosen, len(records), trace)
+    ranked = sorted(scored, key=lambda s: s.score, reverse=True)
+    return RetrievalOutcome(chosen, len(records), trace, ranked)
 
 
 def render_memory_block(selected: list[Selected]) -> str:

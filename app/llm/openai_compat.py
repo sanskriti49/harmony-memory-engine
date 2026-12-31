@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import time
+from typing import Any
 
 import httpx
 
-from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage
+from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage, ToolTurn
 from app.llm.budget import RequestBudget
 
 _KEY_SECRET_RX = re.compile(r"(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{8,}|sk-[0-9A-Za-z_-]{8,}|Bearer\s+\S+)")
@@ -47,7 +48,21 @@ def _sanitize_error_detail(resp: httpx.Response, err_obj: dict | None) -> str:
     return cleaned[:160]
 
 
+def _parse_tool_calls(raw: Any) -> list[dict[str, Any]]:
+    """Validate tool calls but keep provider extras, which some APIs require echoed back."""
+    if not raw:
+        return []
+    if not isinstance(raw, list) or not all(
+        isinstance(call, dict) and isinstance(call.get("function"), dict) and call["function"].get("name")
+        for call in raw
+    ):
+        raise ValueError("malformed tool calls")
+    return raw
+
+
 class OpenAICompatibleProvider:
+    generative = True
+
     def __init__(
         self,
         *,
@@ -90,6 +105,35 @@ class OpenAICompatibleProvider:
         model: str | None = None,
         response_schema: dict | None = None,
     ) -> str:
+        return self._chat(messages, purpose=purpose, json_mode=json_mode, max_tokens=max_tokens,
+                          temperature=temperature, model=model, response_schema=response_schema).text
+
+    def tool_turn(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]],
+        purpose: str,
+        max_tokens: int = 900,
+        temperature: float = 0.3,
+        model: str | None = None,
+    ) -> ToolTurn:
+        """One turn in which the model may answer or call tools."""
+        return self._chat(messages, purpose=purpose, max_tokens=max_tokens, temperature=temperature,
+                          model=model, tools=tools)
+
+    def _chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        purpose: str,
+        json_mode: bool = False,
+        max_tokens: int,
+        temperature: float,
+        model: str | None,
+        response_schema: dict | None = None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> ToolTurn:
         body: dict = {
             "model": model or self.model,
             "messages": messages,
@@ -97,6 +141,8 @@ class OpenAICompatibleProvider:
         }
         cap_name = "max_completion_tokens" if self.name in ("groq", "openai") else "max_tokens"
         body[cap_name] = max_tokens
+        if tools:
+            body["tools"] = tools
         if response_schema is not None:
             body["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": purpose, "strict": True, "schema": response_schema,
@@ -119,7 +165,8 @@ class OpenAICompatibleProvider:
         error_detail = ""
         for attempt in range(self.max_retries + 1):
             reserved = (
-                self.budget.reserve(body["messages"], max_tokens, response_schema, model=body["model"])
+                self.budget.reserve(body["messages"], max_tokens, response_schema or ({"tools": tools} if tools else None),
+                                    model=body["model"])
                 if self.budget else None
             )
             self.usage.record_attempt(purpose)
@@ -173,13 +220,14 @@ class OpenAICompatibleProvider:
                         )
                         choice = data["choices"][0]
                         content = choice["message"].get("content")
-                        if not isinstance(content, str) or not content.strip() or choice.get("finish_reason") in (
+                        calls = _parse_tool_calls(choice["message"].get("tool_calls")) if tools else []
+                        if not calls and (not isinstance(content, str) or not content.strip() or choice.get("finish_reason") in (
                             "length", "content_filter", "tool_calls",
-                        ):
+                        )):
                             raise ValueError("missing or truncated completion")
                         if self.budget and self.budget.stop_reason:
                             raise LLMUnavailableError(self.budget.stop_reason)
-                        return content
+                        return ToolTurn(content if isinstance(content, str) else "", calls)
                     except LLMUnavailableError:
                         raise
                     except (ValueError, KeyError, TypeError, IndexError, AttributeError):

@@ -46,6 +46,7 @@ _EOL_BASE = {
     "archiving": "archived",
 }
 _RETRACTION = re.compile(
+    r"\b(?:don['’]?t|do not|not)\b[^.!?;\n]{0,48}\bany ?more\b|"
     r"\b(?:no longer|used to|cancelled|canceled|quit|dropped|abandoned|discontinued|"
     r"gave up|ended|done with|off the table|off the cards|fell through|"
     r"scrap(?:ped|ping)?|was called off|withdrew(?:\s+from)?)\b"

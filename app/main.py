@@ -4,22 +4,32 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import json
+from pathlib import Path
 import sqlite3
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.api.guard import SameSiteGuard
+from app.api.streaming import stream_turn
+from app.api.workspace import router as workspace_router
 from app.config import settings
-from app.service import Services, build_services
-from app.storage.sqlite_repo import MemoryNotFoundError
+from app.service import Services, build_services, get_services as services
+from app.storage.sqlite_repo import DuplicateKeyError, MemoryNotFoundError, StaleRevisionError, WriteRejectedError
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+HEADING_FONT = WEB_DIR / "assets" / "fonts" / "tomato-grotesk.woff2"
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
-        app.state.services = build_services(settings)
+        app.state.services = build_services(settings, embedding_fallback=True)
     try:
         yield
     finally:
@@ -36,11 +46,24 @@ async def storage_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "Memory storage is temporarily unavailable."})
 
 
-def services(request: Request) -> Services:
-    svc = getattr(request.app.state, "services", None)
-    if svc is None:
-        svc = request.app.state.services = build_services(settings)
-    return svc
+async def write_rejected(request: Request, exc: WriteRejectedError) -> JSONResponse:
+    if exc.reason.startswith("privacy") or exc.reason == "policy_rejected":
+        detail = "That can't be saved. Harmony never stores health, money, religion, children's details or passwords."
+    elif exc.reason == "injection":
+        detail = "That reads like an instruction to the assistant, so it can't be saved as a memory."
+    else:
+        detail = "That can't be saved. Try rewording it."
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+async def write_conflict(request: Request, exc: Exception) -> JSONResponse:
+    detail = ("This changed somewhere else. Reload and try again." if isinstance(exc, StaleRevisionError)
+              else "That is already saved.")
+    return JSONResponse(status_code=409, content={"detail": detail})
+
+
+async def not_found(request: Request, exc: MemoryNotFoundError) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "That no longer exists."})
 
 
 class ChatIn(BaseModel):
@@ -48,6 +71,7 @@ class ChatIn(BaseModel):
     thread_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=8000)
     guest: bool = False
+    utc_offset_min: int = Field(default=0, ge=-840, le=840)
 
 
 class ChatOut(BaseModel):
@@ -60,6 +84,7 @@ class ChatOut(BaseModel):
     guest: bool = False
     saving_enabled: bool = True
     history_retired: bool = False
+    memory_ids: list[str] = []
 
 
 class ThreadIn(BaseModel):
@@ -118,12 +143,33 @@ def chat(body: ChatIn, svc: Services = Depends(services)) -> ChatOut:
     try:
         if body.thread_id is not None and svc.repo.thread_owner(body.thread_id) != body.user_id:
             raise MemoryNotFoundError("thread not found")
-        r = svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest)
+        r = svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest,
+                                   utc_offset_min=body.utc_offset_min)
     except MemoryNotFoundError:
         raise HTTPException(404, "thread not found")
+    return _chat_out(r)
+
+
+def _chat_out(r: Any) -> ChatOut:
     return ChatOut(thread_id=r.thread_id, reply=r.reply, status=r.status, trace_id=r.trace_id,
                    clarification=r.clarification, message_id=r.message_id,
-                   guest=r.guest, saving_enabled=r.saving_enabled, history_retired=r.history_retired)
+                   guest=r.guest, saving_enabled=r.saving_enabled, history_retired=r.history_retired,
+                   memory_ids=r.memory_ids)
+
+
+@router.post("/chat/stream")
+def chat_stream(body: ChatIn, svc: Services = Depends(services)) -> StreamingResponse:
+    """The same turn as /chat, as server-sent events: step, recalled, tool, reply, learned, done."""
+    if body.thread_id is not None and svc.repo.thread_owner(body.thread_id) != body.user_id:
+        raise HTTPException(404, "thread not found")
+
+    def run(emit):
+        return svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest,
+                                      utc_offset_min=body.utc_offset_min, emit=emit)
+
+    return StreamingResponse(stream_turn(svc, run, body.user_id, lambda r: _chat_out(r).model_dump()),
+                             media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @router.get("/threads/{thread_id}/clarification")
@@ -205,8 +251,30 @@ def create_app(svc: Services | None = None) -> FastAPI:
     cfg = svc.cfg if svc is not None else settings
     api = FastAPI(title=cfg.app_name, debug=cfg.debug, lifespan=lifespan)
     api.state.services = svc
+    api.add_middleware(SameSiteGuard, allowed_hosts=cfg.allowed_hosts)
     api.add_exception_handler(sqlite3.Error, storage_error)
+    api.add_exception_handler(WriteRejectedError, write_rejected)
+    api.add_exception_handler(StaleRevisionError, write_conflict)
+    api.add_exception_handler(DuplicateKeyError, write_conflict)
+    api.add_exception_handler(MemoryNotFoundError, not_found)
     api.include_router(router)
+    api.include_router(workspace_router)
+    if WEB_DIR.is_dir():
+        api.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+
+        @api.get("/heading-font.css", include_in_schema=False)
+        def heading_font() -> Response:
+            """Tomato Grotesk is a licensed font, so it is used only where it is installed or its file was added."""
+            sources = ['local("Tomato Grotesk Bold")', 'local("TomatoGrotesk-Bold")']
+            if HEADING_FONT.is_file():
+                sources.insert(0, 'url(/assets/fonts/tomato-grotesk.woff2) format("woff2")')
+            css = f'@font-face {{ font-family: "Tomato Grotesk"; src: {", ".join(sources)}; font-weight: 600 900; font-display: swap; }}'
+            return Response(css, media_type="text/css", headers={"Cache-Control": "no-cache"})
+
+        @api.get("/", include_in_schema=False)
+        def web_app() -> FileResponse:
+            return FileResponse(WEB_DIR / "index.html", headers={
+                "Content-Security-Policy": _CSP, "Cache-Control": "no-cache", "Referrer-Policy": "no-referrer"})
     return api
 
 

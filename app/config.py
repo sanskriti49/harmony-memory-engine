@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     checkpoint_db_path: str = "./data/graph_checkpoints.db"
     embedding_model: str = "all-MiniLM-L6-v2"
 
-    llm_provider: Literal["groq", "gemini", "openai", "openai_compatible", "ollama", "mock"] = "mock"
+    llm_provider: Literal["groq", "gemini", "openai", "openai_compatible", "ollama", "local", "mock"] = "local"
     llm_model: str = ""
     llm_allow_inference: bool = False
     llm_extraction_model: str = ""
@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     llm_max_retry_wait_s: float = Field(default=5.0, ge=0, le=60)
 
     extraction_mode: Literal["background", "sync"] = "background"
+    # Domain names this server is reached by, comma separated. localhost and plain IP addresses always work.
+    allowed_hosts: str = ""
+    # Who may connect a model from the UI: loopback clients only, anyone who can reach the server, or nobody.
+    model_settings_access: Literal["loopback", "any", "off"] = "loopback"
 
     model_config = SettingsConfigDict(
         env_file=".env",

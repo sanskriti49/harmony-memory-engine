@@ -111,6 +111,41 @@ _EXTRA_SCHEMA = [
         payload_json TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_traces_user ON traces(user_id)",
+    """CREATE TABLE IF NOT EXISTS tasks (
+        task_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        due_on TEXT,
+        status TEXT NOT NULL DEFAULT 'open',
+        source_thread_id TEXT,
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, status)",
+    """CREATE TABLE IF NOT EXISTS dismissed_suggestions (
+        user_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, fingerprint)
+    )""",
+    """CREATE TABLE IF NOT EXISTS memory_versions (
+        memory_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (memory_id, revision)
+    )""",
+    # Triggers cover every write path, so forgetting a memory always erases its earlier wording too.
+    """CREATE TRIGGER IF NOT EXISTS keep_memory_version AFTER UPDATE OF value ON memories
+       WHEN OLD.value <> NEW.value
+       BEGIN
+           INSERT OR REPLACE INTO memory_versions (memory_id, revision, value, updated_at)
+           VALUES (OLD.memory_id, OLD.revision, OLD.value, OLD.updated_at);
+       END""",
+    """CREATE TRIGGER IF NOT EXISTS erase_memory_versions AFTER DELETE ON memories
+       BEGIN
+           DELETE FROM memory_versions WHERE memory_id = OLD.memory_id;
+       END""",
 ]
 
 
@@ -900,6 +935,7 @@ class SQLiteMemoryRepository:
                 (user_id, thread_id, thread_id),
             ).fetchall()
             deleted = self._forget_memories_tx(conn, user_id, [row["memory_id"] for row in ids], at)
+            conn.execute("DELETE FROM tasks WHERE user_id = ? AND source_thread_id = ?", (user_id, thread_id))
             if deleted:
                 self._retire_history_tx(conn, user_id, at, bulk=False)
         if deleted:
@@ -1314,6 +1350,8 @@ class SQLiteMemoryRepository:
                 (user_id, _to_iso_us(requested_at)),
             )
             count = cur.rowcount
+            conn.execute("DELETE FROM tasks WHERE user_id = ? AND created_at <= ?", (user_id, _to_iso_us(requested_at)))
+            conn.execute("DELETE FROM dismissed_suggestions WHERE user_id = ?", (user_id,))
         self._drop_transcript(user_id, before=requested_at)
         return count
 
@@ -1395,3 +1433,104 @@ class SQLiteMemoryRepository:
             return None
         return {"trace_id": row["trace_id"], "thread_id": row["thread_id"],
                 "created_at": row["created_at"], **json.loads(row["payload_json"])}
+
+    def previous_versions(self, user_id: str, memory_id: str) -> list[dict[str, Any]]:
+        """Earlier wordings of one memory, newest first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT v.revision, v.value, v.updated_at FROM memory_versions v
+                   JOIN memories m ON m.memory_id = v.memory_id
+                   WHERE m.user_id = ? AND v.memory_id = ? ORDER BY v.revision DESC""",
+                (user_id, memory_id),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def conversations(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Threads whose text is still in process memory, most recent first."""
+        latest: dict[str, dict[str, Any]] = {}
+        with self._transcript_lock:
+            entries = [(mid, tid, observed, content) for mid, (uid, tid, observed, content)
+                       in self._transcript.items() if uid == user_id]
+        for mid, tid, observed, content in entries:
+            item = latest.setdefault(tid, {"thread_id": tid, "title": content, "message_count": 0})
+            item["message_count"] += 1
+            item["updated_at"] = max(item.get("updated_at", observed), observed)
+        if not latest:
+            return []
+        marks = ",".join("?" * len(latest))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT thread_id, guest, do_not_store FROM threads WHERE user_id = ? AND thread_id IN ({marks})",
+                (user_id, *latest),
+            ).fetchall()
+        for row in rows:
+            latest[row["thread_id"]] |= {"guest": bool(row["guest"]), "saving_enabled": not (row["guest"] or row["do_not_store"])}
+        ordered = sorted((t for t in latest.values() if "guest" in t), key=lambda t: t["updated_at"], reverse=True)[:limit]
+        return [{**t, "title": " ".join(t["title"].split())[:80], "updated_at": _to_iso(t["updated_at"])} for t in ordered]
+
+    # --- tasks ---------------------------------------------------------------
+
+    def add_task(self, user_id: str, title: str, *, due_on: Optional[str] = None,
+                 source_thread_id: Optional[str] = None) -> dict[str, Any]:
+        self._require_task_title(title)
+        task_id = str(uuid.uuid4())
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO tasks (task_id, user_id, title, due_on, source_thread_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (task_id, user_id, title, due_on, source_thread_id, _to_iso_us(_utc_now())),
+            )
+        return self.get_task(user_id, task_id)
+
+    @staticmethod
+    def _require_task_title(title: str) -> None:
+        if not title.strip() or not check_persistable([title]).allowed:
+            raise WriteRejectedError("policy_rejected")
+
+    def get_task(self, user_id: str, task_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE user_id = ? AND task_id = ?", (user_id, task_id)).fetchone()
+        if row is None:
+            raise MemoryNotFoundError("task not found")
+        return dict(row)
+
+    def list_tasks(self, user_id: str, include_done: bool = False) -> list[dict[str, Any]]:
+        done = "" if include_done else " AND status = 'open'"
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""SELECT * FROM tasks WHERE user_id = ?{done}
+                    ORDER BY status = 'done', completed_at DESC, due_on IS NULL, due_on, created_at""", (user_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_task(self, user_id: str, task_id: str, *, title: Any = _UNSET, due_on: Any = _UNSET,
+                    status: Any = _UNSET) -> dict[str, Any]:
+        current = self.get_task(user_id, task_id)
+        changes = {k: v for k, v in (("title", title), ("due_on", due_on), ("status", status)) if v is not _UNSET}
+        if "title" in changes:
+            self._require_task_title(changes["title"])
+        new = current | changes
+        if new["status"] != current["status"]:
+            new["completed_at"] = _to_iso_us(_utc_now()) if new["status"] == "done" else None
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE tasks SET title = ?, due_on = ?, status = ?, completed_at = ? WHERE user_id = ? AND task_id = ?",
+                (new["title"], new["due_on"], new["status"], new["completed_at"], user_id, task_id),
+            )
+        return self.get_task(user_id, task_id)
+
+    def delete_task(self, user_id: str, task_id: str) -> bool:
+        with self.transaction() as conn:
+            return conn.execute("DELETE FROM tasks WHERE user_id = ? AND task_id = ?", (user_id, task_id)).rowcount > 0
+
+    # --- tune-up -------------------------------------------------------------
+
+    def dismiss_suggestion(self, user_id: str, fingerprint: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("INSERT OR IGNORE INTO dismissed_suggestions VALUES (?, ?, ?)",
+                         (user_id, fingerprint, _to_iso(_utc_now())))
+
+    def dismissed_suggestions(self, user_id: str) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT fingerprint FROM dismissed_suggestions WHERE user_id = ?", (user_id,)).fetchall()
+        return {row["fingerprint"] for row in rows}

@@ -82,7 +82,8 @@ def classify(text: str) -> TurnIntent:
         return TurnIntent("forget", target=target)
     d = DECLINE.search(t)
     if d:
-        return TurnIntent("decline_store", target="that", has_other_content=len(_strip_command(t, d)) > 15)
+        inline = bool(re.match(r"\s*[:,-]\s*\S", t[d.end():]))
+        return TurnIntent("decline_store", target="that", has_other_content=inline or len(_strip_command(t, d)) > 15)
     if REMEMBER.search(t) and not NEGATED_REMEMBER.search(t):
         return TurnIntent("remember")
     return TurnIntent("chat")

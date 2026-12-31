@@ -129,7 +129,8 @@ def resolve(
             | {str(r.metadata.get("task_ref") or "") for s, r in llm_scored
                if s >= CANDIDATE_MIN and r.metadata.get("task_ref")}
         )
-        if conv_ids or task_refs:
+        # Memories that merely share a conversation need a model able to judge whether they belong.
+        if (conv_ids or task_refs) and getattr(llm, "generative", True):
             for r in records:
                 if len(llm_scored) >= 8:
                     break

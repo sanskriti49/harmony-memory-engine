@@ -21,10 +21,14 @@ dist/
 
 # Databases & Local Data
 *.db
+*.db-*
 *.sqlite
 *.sqlite3
 data/*.db
 data/*.sqlite
+
+# Licensed heading font, added locally
+web/assets/fonts/tomato-grotesk.woff2
 
 # IDE & OS
 .vscode/

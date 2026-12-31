@@ -121,6 +121,14 @@ class LLMUsage:
             }
 
 
+@dataclass
+class ToolTurn:
+    """One model turn: either a reply or a set of OpenAI-style tool calls."""
+
+    text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+
 class LLMProvider(Protocol):
     """Minimal interface: chat completion returning text (JSON when json_mode)."""
 

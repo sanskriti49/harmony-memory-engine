@@ -1,0 +1,2 @@
+- `preact-htm.mjs`: htm 3.1.1 standalone build (Apache-2.0), which bundles Preact (MIT).
+- `../fonts/archivo*.woff2`: Archivo variable font (SIL Open Font License 1.1).

@@ -1,29 +1,67 @@
 # Harmony Memory Engine
 
-Harmony is a FastAPI and LangGraph memory layer for a chat assistant. It learns durable user facts and preferences, retrieves relevant memories across independent conversations, validates updates safely, enforces privacy and guest boundaries, and supports inspection and conversational forgetting (`"forget that"`). SQLite stores user-scoped memory, and `all-MiniLM-L6-v2` runs locally for semantic retrieval.
+Harmony is a personal assistant that remembers. It learns lasting facts and preferences as you chat, brings back only the ones that matter to the message in front of it, and lets you see, change or erase everything it knows.
 
-## Run locally
+![Harmony's welcome screen, with a ring showing 14 memories grouped by kind](docs/images/welcome.png)
 
-Install with Python 3.12 (commands use Windows PowerShell; on macOS/Linux, create `.venv` with `python3.12` and run `.venv/bin/python`).
+It runs on your own computer with no account or API key. Connect a language model (Gemini, Groq, OpenAI, Ollama or any OpenAI-style server) when you want open-ended writing.
+
+## Run it
+
+You need Python 3.12 or newer. The first start downloads a small language model for search (about 90 MB).
+
+macOS or Linux:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m app
+```
+
+Windows PowerShell:
 
 ```powershell
-py -3.12 -m venv .venv
+py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run ui/streamlit_app.py --server.address 127.0.0.1
+.\.venv\Scripts\python.exe -m app
 ```
 
-The default Streamlit demo runs scripted replies against temporary per-session storage with no API key or model download required.
+Harmony opens at `http://127.0.0.1:8000`. Use `--port 8080` for another port and `--no-browser` to stop it opening a window.
 
-1. Click **Try a running preference** to store kilometres.
-2. Start a **New conversation** and ask: *"How far should I run today?"*
-3. Say: *"Actually, use miles for running distances from now on."* Confirm the updated value and revision in **Saved memories**.
-4. Ask *"What do you remember about me?"*, then say *"forget that"* (answer any clarification prompt) and check **Saved memories** to verify removal.
+Try this:
 
-Run `.venv/Scripts/python.exe -m scripts.demo` for the same flow via the terminal. For HTTP mode, copy `.env.example` to `.env`, keep FastAPI on loopback (callers pass `user_id` directly), start the server, and choose **FastAPI backend** in Streamlit **Connection settings**:
+1. Say *"I'm training for a half marathon in March. I prefer kilometres for running distances."* You see what was learned, with an **Undo**.
+2. Start a **New chat** and ask *"How far is a 10 mile run?"* The saved preference decides the answer: 16.09 km.
+3. Say *"Remind me to book a massage next Friday"*, then *"Plan my day"*.
+4. Open **Memory** and type a message into the search box to preview which memories it would bring to mind.
+5. Say *"Forget the running stuff"* and choose what goes.
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+## What you can do
+
+| | |
+|---|---|
+| **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
+| **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. |
+| **Tasks** | To-dos with dates written in plain words, beside the dated memories coming up. |
+| **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
+
+![The Memory screen previewing which memories a question about coffee would recall](docs/images/memory.png)
+
+## Connect a language model
+
+Open **Settings**, choose a provider, enter a key and select **Connect**. The connection is tested before it is used. A key entered there stays in memory until Harmony restarts. To keep it, copy `.env.example` to `.env` and set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` and `LLM_ALLOW_INFERENCE=true`.
+
+With a provider connected, your messages and the relevant memories are sent to it. The built-in engine sends nothing anywhere, but it works from patterns: it learns, recalls, plans, converts and calculates, and says so when a question needs a real model.
+
+## Heading font
+
+Headings use Tomato Grotesk when it is available and Archivo otherwise. Tomato Grotesk is a commercial font, so it is not included here. Either install its Bold style on your computer, or save your licensed bold web font as `web/assets/fonts/tomato-grotesk.woff2` (git ignores that file) and reload.
+
+## How the agent works
+
+- **One LangGraph turn:** interpret the message, recall memories, answer, then learn from it in the background.
+- **Tool loop:** the assistant can search memory, build a briefing, manage tasks, calculate, convert units and look up dates, for up to four rounds. Tools are limited to one user, and write tools are not offered when saving is off. Models without tool support still answer.
+- **Curator:** a second LangGraph agent (`app/agent/curator.py`) detects clashes and repeats from embeddings. A connected model checks each pair, and its merged wording is used only if it adds no new words.
 
 ## How memory works
 
@@ -33,31 +71,44 @@ Run `.venv/Scripts/python.exe -m scripts.demo` for the same flow via the termina
 
 ## REST API
 
+Interactive documentation is at `/docs` while the server runs. The web app uses the same endpoints.
+
 - `POST /threads` — create a user-scoped thread
 - `POST /chat` — send a message (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id`
+- `POST /chat/stream` — the same turn as server-sent events: `step`, `recalled`, `tool`, `reply`, `learned`, `done`
+- `GET /users/{user_id}/threads`, `GET /threads/{id}/messages` — conversations held in process memory
+- `POST /users/{user_id}/memories`, `PATCH …/{memory_id}`, `GET …/{memory_id}/history` — add, edit (with `expected_revision`) and see earlier versions
+- `GET /users/{user_id}/memory-map`, `GET /users/{user_id}/recall?q=` — related memories, and a preview of what a message would recall and why
+- `GET` and `POST /users/{user_id}/passport` — export and import
+- `POST /users/{user_id}/tune-up`, `…/apply`, `…/{suggestion_id}/dismiss` — review memories and apply approved fixes
+- `GET`, `POST`, `PATCH`, `DELETE /users/{user_id}/tasks` — tasks
+- `GET` and `POST /settings/model`, `POST /settings/model/options` — see, change and list language models
 - `GET /threads/{id}/clarification` — fetch active disambiguation options (`1..n`, `all`, `none`)
 - `POST /threads/{id}/memory-opt-out` — disable saving and delete conversation-provenance memories
 - `GET /users/{user_id}/memories` — list active user memories (`key`, `value`, `kind`, `revision`, `expires_at`, `applies_when`)
 - `DELETE /users/{user_id}/memories/{memory_id}` — delete one memory and retire matching short-term/queued state
-- `DELETE /users/{user_id}/memories` — bulk-delete all memories and checkpoints for a user
+- `DELETE /users/{user_id}/memories` — erase all memories, tasks and checkpoints for a user
 - `GET /users/{user_id}/traces/{trace_id}` — inspect retrieval scores, revisions, rejections, and job status
 - `GET /users/{user_id}/jobs` — inspect SQLite extraction job status (`pending`, `running`, `done`, `failed`, `cancelled`)
 - `GET /config` and `POST /admin/flush` — inspect active provider config and wait for local queued extraction
 
 ## Validation and limits
 
-Run the offline suite with cached MiniLM weights (`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`):
-
-```powershell
-$env:HF_HUB_OFFLINE='1'; $env:TRANSFORMERS_OFFLINE='1'
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m evaluation.run_eval --part latency
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/python -m evaluation.run_eval --part latency
 ```
 
-- **Offline tests:** **202 passed** (`pytest -q`).
+On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
+
+- **Offline tests:** **281 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared. To reach it by a domain name, set `ALLOWED_HOSTS`.
+- **Chat text** is kept in process memory and clears on restart. Memories and tasks are stored in `data/`.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**
   - Clean Dec 15 run (`f5f1e20`, `tracked changes: False`, `93.7 s` cold MiniLM load): warm retrieval p95 = **31.1 / 69.3 / 144.2 ms**; warm chat overhead p95 = **377.1 / 423.8 / 288.0 ms** at 10, 50, and 200 memories (`n=10` and `n=50` saw warm-up spikes over 300 ms; `n=200` stayed within 300 ms). [Dec 15 benchmark](evaluation/reports/eval_latency_20261215T094526.md)
   - Earlier baselines measured **164.7 / 183.2 / 270.0 ms p95** on `ba7aac0` ([Dec 9 benchmark](evaluation/reports/eval_latency_20261209T140002.md)) and **381.7 / 207.7 / 274.2 ms p95** on [Dec 11](evaluation/reports/eval_latency_20261211T135202.md).
 - **Live Gemini baseline & limits:** Last live Pass 2 evaluation (`53deda1`) completed 8/9 scenarios before an HTTP 503 (`4/11` expected retrieval hits, `1` false positive, `6/6` negative exclusions, `0` leaks). Current post-audit fixes are verified offline; uncached list-price scaling under `$0.02/user/month` remains unverified. Privacy rules are English-centric, and local API routes trust caller-supplied `user_id` until wrapped by production auth.
 
 See [evaluation ledger](evaluation/reports/README.md), [architecture](docs/architecture.md), and [handoff](docs/handoff.md) for details and session archives under `sessions/`.
+
+The earlier Streamlit demo still works with `python -m streamlit run ui/streamlit_app.py`, and `python -m scripts.demo` runs a scripted flow in the terminal.

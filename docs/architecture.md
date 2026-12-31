@@ -10,6 +10,11 @@ The implementation on the generalization branch supersedes the original proposal
 | Propose | Read fresh user-authored text, two bounded recent context items and up to 12 aliases. Propose self-contained facts with optional task applicability and expiry. In normal chat, background extraction keeps the provider off the synchronous memory path. |
 | Validate and commit | Check provenance, privacy, scope, mutation identity, conflicts, revision and watermarks. The SQLite boundary independently checks memory text and metadata. Binary vectors represent accepted text. Local databases created before v2 are screened on first open. |
 | Forget | Resolve named topics and referents using lexical, semantic and provenance candidates. Require an independent link for siblings, and clarify uncertain scope. Commit guarded row and vector removal together, retire older volatile history and cancel pending work. |
+| Answer | `app/agent/loop.py` lets the model call tools (`app/agent/tools.py`) for up to four rounds. Tool availability follows the conversation's read and write permissions. Provider adapters expose `tool_turn`; models without tool support fall back to a plain completion. |
+| Curate | `app/agent/curator.py` is a separate LangGraph graph that proposes merges, conflict fixes and clean-ups. It never writes. Approved actions go through the revision-guarded edit and delete paths. |
+| Present | `app/main.py` serves the web app in `web/` (native ES modules, no build step). `app/api/streaming.py` streams turn progress and what was learned. `app/api/guard.py` rejects unexpected host names and cross-site changes. |
+
+The default provider is `local` (`app/llm/local.py`): pattern-based extraction, tool routing and grounded replies with no network. SQLite triggers keep earlier versions of an edited memory and erase them when it is forgotten.
 
 The runtime durable policy excludes personal health, finances, religion, information about children, credentials and secrets. The system uses provider labels plus deterministic screening. These are partial safeguards across languages and paraphrases. Raw transcript text is held in process memory, while checkpoints, job records and traces store routing and audit data. Identity is caller-supplied in this local take-home API. Deploying the API would require authenticated identity and deployment controls.
 

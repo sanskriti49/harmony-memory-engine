@@ -8,13 +8,15 @@ import time
 import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Optional, TypedDict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 
+from app.agent.loop import run_agent
+from app.agent.tools import ToolContext
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
 from app.memory.engine import MemoryEngine, WriteReport
 from app.memory.forgetting import match_option_by_text, resolve
@@ -50,6 +52,9 @@ class TurnContext:
     replay: bool = False
     guest: bool = False
     response_model: str | None = None
+    saving_enabled: bool = True
+    utc_offset_min: int = 0
+    emit: Callable[[dict[str, Any]], None] = lambda event: None
     scratch: dict[str, Any] = field(default_factory=dict)
 
 
@@ -212,6 +217,9 @@ def retrieve_memories(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     out = c.engine.retrieve_with_trace(state["user_id"], c.text, now=c.observed_at, context_query=ctx_q)
     c.scratch["retrieved"] = out.selected
     c.scratch["retrieval_trace"] = out.trace
+    c.emit({"type": "recalled", "considered": out.considered, "memories": [
+        {"memory_id": s.memory.memory_id, "value": s.memory.value, "kind": s.memory.category,
+         "score": round(s.score, 3), "reasons": s.reasons} for s in out.selected]})
     return {}
 
 
@@ -334,14 +342,22 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
         system += f"\n\n{note}"
     hist = c.engine.repo.recent_messages(state["user_id"], state["thread_id"], limit=HISTORY_MESSAGES,
                                          before_idx=c.message_idx)
-    msgs = [{"role": "system", "content": system}]
+    msgs: list[dict[str, Any]] = [{"role": "system", "content": system}]
     if state["route"] != "respond_private" or c.guest:
         msgs += [{"role": m["role"], "content": m["content"]} for m in hist
                  if not m["redacted"] and m["observed_at"] <= c.observed_at]
     msgs.append({"role": "user", "content": c.text})
     started = time.perf_counter()
+    declined = bool(c.scratch.get("forget", {}).get("declined"))
+    tools = ToolContext(c.engine, state["user_id"], state["thread_id"], c.observed_at,
+                        (c.observed_at + timedelta(minutes=c.utc_offset_min)).date(),
+                        can_read=not c.guest and state["route"] != "respond_private",
+                        can_write=c.saving_enabled and not declined)
     try:
-        reply = c.llm.complete(msgs, purpose="response", max_tokens=900, temperature=0.3, model=c.response_model)
+        outcome = run_agent(c.llm, msgs, tools, model=c.response_model, emit=c.emit)
+        reply = outcome.text
+        c.scratch["agent_steps"] = outcome.steps
+        used_ids += [mid for mid in tools.used_memory_ids if mid not in used_ids]
         c.scratch["memory_prompt_chars"] = len(block) + len(note)
     except LLMError:
         reply = "Sorry, I couldn't generate a reply just now. Please try again."
@@ -383,6 +399,7 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         "clarify_abandoned": c.scratch.get("clarify_abandoned", False),
         "memory_prompt_chars": c.scratch.get("memory_prompt_chars", 0),
         "response_provider_ms": c.scratch.get("response_provider_ms", 0.0),
+        "agent": c.scratch.get("agent_steps", []),
         "usage": c.scratch.get("usage", {}),
         "message_id": c.message_id,
         "latency_ms": round((time.perf_counter() - c.scratch.get("t0", time.perf_counter())) * 1000, 1),
@@ -432,12 +449,20 @@ def _after_respond(state: ThreadState) -> str:
     return "schedule_extraction" if state["route"] in ("chat", "respond_chat") else "finalize"
 
 
+def _announced(fn):
+    """Report each graph step as it starts so the UI can show what is happening."""
+    def node(state: ThreadState, runtime: Runtime[TurnContext]):
+        runtime.context.emit({"type": "step", "name": fn.__name__})
+        return fn(state, runtime)
+    return node
+
+
 def build_graph(checkpointer=None):
     g = StateGraph(ThreadState, context_schema=TurnContext)
     for fn in (interpret_intent, resolve_reference, clarify, forget_commit, inspect_memories,
                apply_thread_no_store, retrieve_memories, extract_candidates, privacy_validate,
                reconcile, commit_mutations, generate_response, schedule_extraction, finalize):
-        g.add_node(fn.__name__, fn)
+        g.add_node(fn.__name__, _announced(fn))
     g.add_edge(START, "interpret_intent")
     g.add_conditional_edges("interpret_intent", _after_interpret)
     g.add_conditional_edges("resolve_reference", _after_resolve)
@@ -468,6 +493,7 @@ class TurnResult:
     guest: bool = False
     saving_enabled: bool = True
     history_retired: bool = False
+    memory_ids: list[str] = field(default_factory=list)
 
 
 def sqlite_checkpointer(path: str):
@@ -524,7 +550,8 @@ class Assistant:
 
     def run_turn(self, user_id: str, thread_id: Optional[str], text: str, *,
                  observed_at: Optional[datetime] = None, replay: bool = False,
-                 message_id: Optional[str] = None, guest: bool = False) -> TurnResult:
+                 message_id: Optional[str] = None, guest: bool = False, utc_offset_min: int = 0,
+                 emit: Optional[Callable[[dict[str, Any]], None]] = None) -> TurnResult:
         t0 = time.perf_counter()
         if thread_id is None:
             thread_id = self.new_thread(user_id)
@@ -552,7 +579,10 @@ class Assistant:
                     self.checkpointer.delete_thread(thread_id)
                     no_store = history_retired = True
             ctx = TurnContext(self.engine, self.llm, text, msg["message_id"], msg["idx"],
-                              msg["observed_at"], replay=replay, guest=guest, response_model=self.response_model)
+                              msg["observed_at"], replay=replay, guest=guest, response_model=self.response_model,
+                              saving_enabled=not (guest or no_store), utc_offset_min=utc_offset_min)
+            if emit is not None:
+                ctx.emit = emit
             ctx.scratch["t0"] = t0
             snap = self.graph.get_state(cfg)
             if getattr(snap, "interrupts", None) and is_injection_source(text):
@@ -577,7 +607,8 @@ class Assistant:
             return TurnResult(thread_id, ctx.scratch.get("reply"), status,
                               trace_id=ctx.scratch.get("trace_id"), message_id=msg["message_id"], guest=guest,
                               saving_enabled=not (guest or no_store),
-                              history_retired=history_retired or bool(ctx.scratch.get("history_retired")))
+                              history_retired=history_retired or bool(ctx.scratch.get("history_retired")),
+                              memory_ids=list(out.get("last_memory_ids") or []))
 
     def forget_thread_state(self, user_id: str) -> None:
         """Drop checkpointed thread state (ids only) for all of a user's threads."""
