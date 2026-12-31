@@ -116,7 +116,7 @@ function Model({ app }) {
   const [key, setKey] = useState(""), [url, setUrl] = useState(current.base_url || "");
   const [model, setModel] = useState(current.provider === provider ? current.model : "");
   const [options, setOptions] = useState([]), [busy, setBusy] = useState(""), [error, setError] = useState("");
-  if (!current.can_change) return html`<p class="muted">The language model is set by whoever runs this server.</p>`;
+  if (!current.can_change) return html`<p class="muted">${current.demo ? "The model can't be changed in the demo. Run Harmony yourself to connect Gemini, Groq, OpenAI, Ollama or another provider." : "The language model is set by whoever runs this server."}</p>`;
   const p = PROVIDERS[provider];
   const body = () => ({ provider, model: model.trim(), api_key: key.trim(), base_url: p.url ? url.trim() : "" });
   const pick = (id) => { setProvider(id); setOptions([]); setError(""); setKey(""); setModel(current.provider === id ? current.model : ""); };
@@ -149,7 +149,7 @@ function Profile({ app }) {
   return html`<div class="form"><p class="muted">Each profile has its own memories, chats, tasks and settings. Profiles aren't password protected.</p>
       <ul class="shortcut-list">${app.profiles.map((p) => html`<li key=${p}><span class="avatar" aria-hidden="true">${p.slice(0, 1).toUpperCase()}</span><span class="switch-text">${p}</span>${p === app.user.name ? html`<small>In use</small>` : html`<${Button} kind="outline" onClick=${() => app.switchUser(p)}>Switch<//>`}</li>`)}</ul>
       <form class="form-model" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) app.switchUser(name.trim()); }}><label>New profile<input id="profile" maxlength="60" value=${name} placeholder="Work" onInput=${(e) => setName(e.target.value)} /></label><${Button} kind="outline" type="submit" disabled=${!name.trim()}>Create<//></form></div>
-    <div class="form"><h3>Your data</h3><p class="muted">Memories, tasks and settings are stored on the computer running Harmony. Chat text is never written to disk and clears when it restarts.</p>
+    <div class="form"><h3>Your data</h3><p class="muted">Memories, tasks and settings ${app.model.demo ? "are kept only while this demo is open to you, and erased after a day without a visit." : "are stored on the computer running Harmony. Chat text is never written to disk and clears when it restarts."}</p>
       <div class="row wrap"><${Button} kind="outline" onClick=${() => setAsking("reset")}>Reset settings<//><${Button} kind="danger-outline" onClick=${() => setAsking("erase")}>Erase everything<//></div></div>
     ${asking === "reset" && html`<${Confirm} title="Reset settings?" action="Reset settings" body="Everything you've customised for this profile, including shortcuts, goes back to how it started. Memories, chats and tasks stay."
       onConfirm=${app.resetPrefs} onClose=${() => setAsking("")} />`}

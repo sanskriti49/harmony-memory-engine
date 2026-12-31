@@ -1,0 +1,10 @@
+# One-click public demo on Render: https://dashboard.render.com/blueprints
+services:
+  - type: web
+    name: harmony-memory
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DEMO_MODE
+        value: "true"

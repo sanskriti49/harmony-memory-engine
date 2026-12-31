@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     # Who may connect a model from the UI: loopback clients only, anyone who can reach the server, or nobody.
     model_settings_access: Literal["loopback", "any", "off"] = "loopback"
 
+    # A public demo: each visitor gets a private workspace with sample data, and nothing is kept.
+    demo_mode: bool = False
+    demo_chats_per_day: int = Field(default=1000, ge=1)
+    demo_folder: str = Field(default="", exclude=True)  # set while the demo runs
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

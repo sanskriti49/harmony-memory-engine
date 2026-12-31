@@ -13,11 +13,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.api.demo import DemoWorkspaces, demo_settings, remove_demo_data
 from app.api.guard import SameSiteGuard
 from app.api.streaming import stream_turn
 from app.api.workspace import router as workspace_router
 from app.config import settings
-from app.service import Services, build_services, get_services as services
+from app.service import Services, build_services, get_services as services, services_for
 from app.storage.sqlite_repo import DuplicateKeyError, MemoryNotFoundError, StaleRevisionError, WriteRejectedError
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -29,7 +30,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
-        app.state.services = build_services(settings, embedding_fallback=True)
+        app.state.services = build_services(app.state.cfg, embedding_fallback=True)
     try:
         yield
     finally:
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
         if svc is not None:
             svc.close()
             app.state.services = None
+        remove_demo_data(app.state.cfg)
 
 
 router = APIRouter()
@@ -250,8 +252,12 @@ def flush(svc: Services = Depends(services)) -> dict:
 
 def create_app(svc: Services | None = None) -> FastAPI:
     cfg = svc.cfg if svc is not None else settings
+    if cfg.demo_mode and svc is None:
+        cfg = demo_settings(cfg)
     api = FastAPI(title=cfg.app_name, debug=cfg.debug, lifespan=lifespan)
-    api.state.services = svc
+    api.state.services, api.state.cfg = svc, cfg
+    if cfg.demo_mode:
+        api.add_middleware(DemoWorkspaces, get_services=lambda: services_for(api), chats_per_day=cfg.demo_chats_per_day)
     api.add_middleware(SameSiteGuard, allowed_hosts=cfg.allowed_hosts)
     api.add_exception_handler(sqlite3.Error, storage_error)
     api.add_exception_handler(WriteRejectedError, write_rejected)

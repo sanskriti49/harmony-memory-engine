@@ -2,6 +2,17 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
+/** A random key that gives each browser its own workspace on a public demo. Other servers ignore it. */
+const visitor = (() => {
+  const fresh = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  try {
+    const key = localStorage.getItem("harmony.visitor") || fresh();
+    localStorage.setItem("harmony.visitor", key);
+    return key;
+  } catch { return fresh(); }
+})();
+const headers = (body) => ({ "X-Harmony-Visitor": visitor, ...(body ? { "Content-Type": "application/json" } : {}) });
+
 async function problem(response) {
   let detail = "";
   try { detail = (await response.json()).detail; } catch { /* not JSON */ }
@@ -13,7 +24,7 @@ async function request(method, path, body) {
   let response;
   try {
     response = await fetch(path, {
-      method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+      method, headers: headers(body), body: body ? JSON.stringify(body) : undefined,
     });
   } catch { throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }
   if (!response.ok) throw await problem(response);
@@ -58,7 +69,7 @@ export const api = {
     let response;
     try {
       response = await fetch("/chat/stream", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal,
+        method: "POST", headers: headers(true), signal,
         body: JSON.stringify({ ...body, utc_offset_min: -new Date().getTimezoneOffset() }),
       });
     } catch (error) { if (signal?.aborted) throw error; throw new ApiError("Can't reach Harmony. Check that it's still running.", 0); }

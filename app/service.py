@@ -45,7 +45,7 @@ class Services:
         return {"provider": cfg.llm_provider, "model": cfg.llm_response_model or cfg.llm_model, "base_url": cfg.llm_base_url,
                 "generative": bool(getattr(self.llm, "generative", False)),
                 "semantic_search": not isinstance(self.engine.embedder, HashingEmbedder),
-                "can_change": cfg.model_settings_access != "off"}
+                "can_change": cfg.model_settings_access != "off", "demo": cfg.demo_mode}
 
     def connect_model(self, provider: str, model: str = "", api_key: str = "", base_url: str = "") -> None:
         """Test a model, then use it for replies, extraction and reconciliation."""
@@ -97,11 +97,15 @@ def _connection_problem(error: str) -> str:
     return "The model didn't answer the test message. Try a different model."
 
 
-def get_services(request: Request) -> Services:
-    svc = getattr(request.app.state, "services", None)
+def services_for(app: Any) -> Services:
+    svc = getattr(app.state, "services", None)
     if svc is None:
-        svc = request.app.state.services = build_services(default_settings, embedding_fallback=True)
+        svc = app.state.services = build_services(getattr(app.state, "cfg", default_settings), embedding_fallback=True)
     return svc
+
+
+def get_services(request: Request) -> Services:
+    return services_for(request.app)
 
 
 def _embedder(name: str, fallback: bool):

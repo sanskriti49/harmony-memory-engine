@@ -1,0 +1,12 @@
+# Your own Harmony in Docker, reachable from this computer only, with data kept between restarts.
+services:
+  harmony:
+    build: .
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      DEMO_MODE: "false"
+      MODEL_SETTINGS_ACCESS: any
+    volumes: ["harmony-data:/srv/harmony/data"]
+    restart: unless-stopped
+volumes:
+  harmony-data:

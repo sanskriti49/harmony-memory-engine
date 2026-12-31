@@ -212,6 +212,7 @@ textarea { resize: vertical; display: block; }
 .recalled button:hover { background: var(--soft); }
 .recalled .dot { margin-top: 5px; } .recalled span { display: grid; }
 
+.demo-note { padding: 12px 14px; border-radius: 12px; background: var(--soft); font-size: 15px; }
 .starters .mine { display: inline-flex; align-items: center; gap: 6px; }
 .starters .mine .icon { color: var(--accent); }
 .composer { position: relative; }
