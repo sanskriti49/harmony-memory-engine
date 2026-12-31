@@ -30,7 +30,7 @@ def build_llm(cfg: Settings, *, budget: RequestBudget | None = None):
     if provider == "local":
         from app.llm.local import LocalBrain
 
-        return LocalBrain()
+        return LocalBrain(demo=cfg.demo_mode)
     if provider == "mock":
         from app.llm.demo import OfflineDemoLLM
 

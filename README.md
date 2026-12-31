@@ -51,9 +51,9 @@ Try this:
 
 ## Put a demo online
 
-The Docker image starts as a public demo that is safe to share. Each visitor gets a separate workspace with sample data, nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts. It needs no password, API key or paid plan.
+The Docker image starts as a public demo that is safe to share. Each visitor gets a separate workspace with sample data, nobody can see anyone else's, and it is all erased after a day without a visit or when the server restarts. It needs no password or paid plan.
 
-**Render (free):** sign in at [render.com](https://render.com) with GitHub, choose **New > Blueprint**, pick this repository and select **Apply**. `render.yaml` holds the settings. The free plan sleeps after 15 minutes without a visitor, and the next visit wakes it.
+**Render (free):** sign in at [render.com](https://render.com) with GitHub, choose **New > Blueprint**, pick this repository, paste a free [Gemini API key](https://aistudio.google.com/apikey) when asked for `GEMINI_API_KEY`, and select **Apply**. `render.yaml` holds the other settings. The key gives visitors open-ended replies. Without one, or whenever its free quota runs out, the demo answers with the built-in engine instead. The free plan sleeps after 15 minutes without a visitor, and the next visit wakes it.
 
 **Any other Docker host** needs 512 MB of memory and must run a single instance:
 
@@ -68,7 +68,7 @@ docker run -p 8000:8000 harmony
 docker compose up -d
 ```
 
-Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. To let the demo write open-ended replies, set `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` and `LLM_ALLOW_INFERENCE=true` on the host, and lower the daily cap to suit the provider's limits.
+Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
 
 ## Make it yours
 
@@ -137,7 +137,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **325 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **329 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

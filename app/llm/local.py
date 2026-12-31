@@ -93,8 +93,10 @@ class LocalBrain:
     model = "built-in"
     generative = False
 
-    def __init__(self) -> None:
+    def __init__(self, demo: bool = False) -> None:
         self.usage = LLMUsage()
+        self.next_step = ("Try \"Plan my day\", \"What do you remember about me?\" or \"Remind me to call Ana tomorrow\"." if demo
+                          else "Connect a language model in Settings and I'll answer this using what I know about you.")
 
     def complete(self, messages: list[dict[str, Any]], *, purpose: str, json_mode: bool = False,
                  max_tokens: int = 800, temperature: float = 0.0, model: str | None = None) -> str:
@@ -320,7 +322,7 @@ class LocalBrain:
         notes = [re.sub(r"\s*\(when: [^)]*\)$", "", n) for n in self._notes(system)]
         notes = [n for n in notes if not re.match(r"(?:the user )?prefers .*(?:answers?|repl|respon|language)", n, re.I)]
         limit = ("I'm running on the built-in engine, which can't write open-ended answers. "
-                 "Connect a language model in Settings and I'll answer this using what I know about you.")
+                 + self.next_step)
         if notes:
             return f"{limit}\n\nFrom your memory, I'd take into account:\n{_sentence_list([second_person(n) for n in notes])}"
         return limit

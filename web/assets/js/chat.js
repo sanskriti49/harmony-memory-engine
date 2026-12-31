@@ -134,7 +134,7 @@ function Welcome({ app, setDraft, focus }) {
     <h1>${fresh ? "Tell me something worth remembering." : name ? `Good to see you, ${name}.` : "Good to see you."}</h1>
     <p>${fresh ? "I learn as you talk and use it in every later chat. You can see, change or erase all of it."
       : `I have ${plural(memories.length, "memory", "memories")} to draw on. Ask me anything, or pick up from here.`}</p>
-    ${app.model?.demo && html`<p class="demo-note">This is a live demo with sample data. Other visitors can't see your copy, and it's erased after a day away. ${!fresh && html`<button type="button" class="text-btn" onClick=${app.eraseAll}>Start with an empty one</button>`}</p>`}
+    ${app.model?.demo && html`<p class="demo-note">This is a live demo with sample data. Other visitors can't see your copy, and it's erased after a day away. ${app.model.generative && html`Messages go to an AI provider, so don't enter anything private. `}${!fresh && html`<button type="button" class="text-btn" onClick=${app.eraseAll}>Start with an empty one</button>`}</p>`}
     <div class="starters">
       ${!fresh && html`<button type="button" onClick=${() => app.send("Plan my day")}>Plan my day</button>
         <button type="button" onClick=${() => app.send("What do you remember about me?")}>What do you remember about me?</button>

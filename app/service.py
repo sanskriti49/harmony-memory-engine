@@ -13,6 +13,7 @@ from pydantic import SecretStr
 from app.config import Settings, settings as default_settings
 from app.graph.assistant import Assistant, sqlite_checkpointer
 from app.llm.base import LLMError
+from app.llm.fallback import FallbackLLM
 from app.llm.factory import build_llm, provider_key
 from app.memory.embeddings import HashingEmbedder, build_embedder
 from app.memory.engine import MemoryEngine
@@ -119,10 +120,24 @@ def _embedder(name: str, fallback: bool):
         return HashingEmbedder()
 
 
+def _demo_llm(cfg: Settings) -> tuple[Any, Settings]:
+    """The configured model with a safety net. A missing key or setting means the built-in engine, not a broken demo."""
+    if cfg.llm_provider != "local":
+        try:
+            llm = build_llm(cfg)
+            return (FallbackLLM(llm) if cfg.llm_provider != "mock" else llm), cfg
+        except ValueError as exc:
+            log.warning("The demo is using the built-in engine: %s", exc)
+    cfg = cfg.model_copy(update={"llm_provider": "local", "llm_model": "", "llm_response_model": "",
+                                 "llm_extraction_model": "", "llm_reconciliation_model": ""})
+    return build_llm(cfg), cfg
+
+
 def build_services(cfg: Optional[Settings] = None, *, llm=None, embedder=None,
                    in_memory_checkpoints: bool = False, budget=None, embedding_fallback: bool = False) -> Services:
     cfg = cfg or default_settings
-    llm = llm if llm is not None else build_llm(cfg, budget=budget)
+    if llm is None:
+        llm, cfg = _demo_llm(cfg) if cfg.demo_mode else (build_llm(cfg, budget=budget), cfg)
     repo = SQLiteMemoryRepository(cfg.sqlite_path)
     embedder = embedder or _embedder(cfg.embedding_model, embedding_fallback)
     engine = MemoryEngine(repo, llm, embedder, extraction_mode=cfg.extraction_mode,

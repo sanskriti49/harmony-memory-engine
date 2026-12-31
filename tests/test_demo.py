@@ -11,8 +11,11 @@ from fastapi.testclient import TestClient
 
 from app.api import demo
 from app.config import Settings
+from app.llm.base import LLMError, ToolTurn
+from app.llm.fallback import FallbackLLM
 from app.llm.local import LocalBrain
 from app.main import create_app
+from app.service import _demo_llm
 
 ANN, BOB = ({"X-Harmony-Visitor": c * 32} for c in "ab")
 
@@ -112,3 +115,50 @@ def test_the_light_search_model_matches_the_original():
     from app.memory.embeddings import OnnxEmbedder, SentenceTransformerEmbedder
     texts = ["Loves filter coffee", "where should we eat? " * 100, "  Olá  "]
     assert np.allclose(OnnxEmbedder().embed(texts), SentenceTransformerEmbedder().embed(texts), atol=1e-4)
+
+
+class Flaky:
+    name, model, generative = "flaky", "m", True
+
+    def __init__(self):
+        from app.llm.base import LLMUsage
+        self.usage, self.calls, self.down = LLMUsage(), 0, False
+
+    def complete(self, messages, **options):
+        self.calls += 1
+        if self.down:
+            raise LLMError("http_429")
+        return '{"memories": []}' if options.get("json_mode") else "From the model."
+
+    def tool_turn(self, messages, **options):
+        return ToolTurn(self.complete(messages))
+
+
+def test_a_used_up_quota_falls_back_to_the_built_in_engine(make_services, monkeypatch):
+    primary = Flaky()
+    svc = make_services(llm=FallbackLLM(primary))
+    ask = lambda text: svc.assistant.run_turn("u", None, text)  # noqa: E731
+    assert ask("hello there").reply == "From the model."
+    primary.down = True
+    result = ask("What's 18% of 2450?")
+    assert "441" in result.reply and result.status == "ok"
+    calls = primary.calls
+    ask("I live in Pune.")
+    assert primary.calls == calls and svc.engine.list_memories("u")  # paused, and still learning
+    primary.down = False
+    monkeypatch.setattr("app.llm.fallback.time.monotonic", lambda: 1e12)
+    assert ask("hello again").reply == "From the model."
+    svc.engine.shutdown()
+
+
+@pytest.mark.parametrize("changes", [{"llm_provider": "gemini"}, {"llm_provider": "groq", "llm_allow_inference": True}])
+def test_an_unfinished_model_setup_does_not_break_the_demo(changes, monkeypatch):
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    llm, cfg = _demo_llm(Settings(_env_file=None, demo_mode=True, **changes))
+    assert llm.name == "local" and cfg.llm_provider == "local"
+
+
+def test_demo_visitors_are_not_told_to_change_settings():
+    for llm in (LocalBrain(demo=True), FallbackLLM(Flaky()).spare):
+        assert "Plan my day" in llm.next_step and "Settings" not in llm.next_step
