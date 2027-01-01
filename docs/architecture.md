@@ -16,7 +16,7 @@ The implementation on the generalization branch supersedes the original proposal
 
 The default provider is `local` (`app/llm/local.py`): pattern-based extraction, tool routing and grounded replies with no network. SQLite triggers keep earlier versions of an edited memory and erase them when it is forgotten.
 
-The runtime durable policy excludes personal health, finances, religion, information about children, credentials and secrets. The system uses provider labels plus deterministic screening. These are partial safeguards across languages and paraphrases. Raw transcript text is held in process memory, while checkpoints, job records and traces store routing and audit data. Identity is caller-supplied in this local take-home API. Deploying the API would require authenticated identity and deployment controls.
+The runtime durable policy excludes personal health, finances, religion, information about children, credentials and secrets. The system uses provider labels plus deterministic screening. These are partial safeguards across languages and paraphrases. Unless someone turns on saved chats, raw transcript text is held only in process memory, while checkpoints, job records and traces store routing and audit data. Identity is caller-supplied in this local take-home API. Deploying the API would require authenticated identity and deployment controls.
 
 > **Status:** Phase 0 Architecture Proposal (Design Only — Not Yet Implemented)
 > **Constraint:** Designed for a 4–6 hour implementation window prioritizing correctness, privacy, low latency, and low cost.

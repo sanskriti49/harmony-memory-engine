@@ -144,6 +144,8 @@ def _schema() -> str:
 
 
 class PostgresMemoryRepository(SQLiteMemoryRepository):
+    _FOLD = 'lower({} COLLATE "default")'
+
     def __init__(self, url: str) -> None:
         self.pool = open_pool(url)
         self._vectors: OrderedDict[str, dict[str, tuple[int, Any, Any]]] = OrderedDict()

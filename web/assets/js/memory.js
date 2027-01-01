@@ -59,7 +59,9 @@ function Detail({ app, memory, onClose, onPick }) {
         <button type="button" class="text-btn" onClick=${() => save({ value: h.value })}>Restore</button></li>`)}</ul>`}
       ${related.length > 0 && html`<h3>Related</h3><ul class="related">${related.map((m) => html`<li key=${m.memory_id}><button type="button" onClick=${() => onPick(m.memory_id)}><${Dot} kind=${m.kind} />${readable(m.value)}</button></li>`)}</ul>`}`}
     ${confirming && html`<${Confirm} title="Forget this?" action="Forget"
-      body="It's erased for good, along with earlier versions. The text of your open chats is cleared too, so it can't be learned again from there."
+      body=${`It's erased for good, along with earlier versions. ${app.prefs.save_chats
+        ? "The chat it came from is cleared, and so are saved messages that mention it. Your other saved chats stay. If one says it in different words, delete that chat too."
+        : "The text of your open chats is cleared too, so it can't be learned again from there."}`}
       onConfirm=${async () => { if (await app.forget(memory.memory_id)) onClose(); }} onClose=${() => setConfirming(false)} />`}
   </section>`;
 }
@@ -165,7 +167,7 @@ export function MemoryView({ app }) {
     </div>
     ${adding && html`<${AddDialog} app=${app} onClose=${() => setAdding(false)} />`}
     ${passport && html`<${Passport} app=${app} onClose=${() => setPassport(false)} />`}
-    ${clearing && html`<${Confirm} title="Delete all memories?" action="Delete all" body=${`This permanently deletes ${memories.length === 1 ? "your 1 memory" : `all ${memories.length} memories`}. Past chat messages are cleared too, so nothing can find its way back. Your tasks and settings stay.`}
+    ${clearing && html`<${Confirm} title="Delete all memories?" action="Delete all" body=${`This permanently deletes ${memories.length === 1 ? "your 1 memory" : `all ${memories.length} memories`}. ${app.prefs.save_chats ? "All your saved chats" : "Past chat messages"} are cleared too, so nothing can find its way back. Your tasks and settings stay.`}
       onConfirm=${app.forgetMemories} onClose=${() => setClearing(false)} />`}
   </div>`;
 }

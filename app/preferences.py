@@ -45,6 +45,7 @@ class Preferences(BaseModel):
     learning: Literal["auto", "ask", "explicit"] = "auto"
     learn_kinds: list[Kind] = Field(default_factory=lambda: list(KINDS))
     disabled_tools: list[ToolName] = []
+    save_chats: bool = False  # keep chat text in the database, so it outlasts a restart
 
     accent: Literal["ink", "blue", "violet", "green", "rose", "orange"] = "ink"
     text_size: Literal["small", "medium", "large"] = "medium"

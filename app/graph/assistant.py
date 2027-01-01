@@ -170,7 +170,7 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         reply = say(lang, "forgot_all", n=n, s="s" if n != 1 else "") if n else say(lang, "nothing_at_all")
     else:
         ids = c.scratch.get("forget_ids", [])
-        deleted = eng.delete_memories(uid, ids, requested_at=c.observed_at) if ids else []
+        deleted = eng.delete_memories(uid, ids, requested_at=c.observed_at, thread_id=state["thread_id"]) if ids else []
         c.scratch["forget"] = {"deleted_ids": deleted, "requested": ids}
         none_kind = c.scratch.get("forget_none")
         if deleted:
@@ -184,7 +184,7 @@ def forget_commit(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
             reply = say(lang, "already_gone")
         else:
             if none_kind in ("none", "unmatched"):
-                eng.repo.retire_history(uid, c.observed_at)
+                eng.repo.retire_history(uid, c.observed_at, state["thread_id"])
                 c.scratch["history_retired"] = True
             reply = say(lang, "unmatched" if none_kind == "unmatched" else "not_stored")
     eng.repo.mark_message_no_store(uid, c.message_id, redact=True)
@@ -220,7 +220,8 @@ def apply_thread_no_store(state: ThreadState, runtime: Runtime[TurnContext]) -> 
 
 def retrieve_memories(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
-    hist = c.engine.repo.recent_messages(state["user_id"], state["thread_id"], limit=3, before_idx=c.message_idx)
+    hist = c.engine.repo.recent_messages(state["user_id"], state["thread_id"], limit=3, before_idx=c.message_idx,
+                                         for_model=True)
     prev_user = next((m["content"] for m in reversed(hist) if m["role"] == "user" and not m["redacted"]), "")
     ctx_q = prev_user if len(c.text.split()) <= 12 and FOLLOW_UP.search(c.text) else ""
     out = c.engine.retrieve_with_trace(state["user_id"], c.text, now=c.observed_at, context_query=ctx_q)
@@ -277,6 +278,8 @@ def privacy_validate(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         kept.append(p)
     batch.proposals = kept
     c.scratch["privacy_rejected"] = rejected
+    if any(r["reason"].startswith("privacy") for r in rejected):  # so a saved chat leaves it out too
+        c.engine.repo.unsave_message(state["user_id"], c.message_id)
     return {}
 
 
@@ -365,7 +368,7 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     if note:
         system += f"\n\n{note}"
     hist = c.engine.repo.recent_messages(state["user_id"], state["thread_id"], limit=HISTORY_MESSAGES,
-                                         before_idx=c.message_idx)
+                                         before_idx=c.message_idx, for_model=True)
     msgs: list[dict[str, Any]] = [{"role": "system", "content": system}]
     if state["route"] != "respond_private" or c.guest:
         msgs += [{"role": m["role"], "content": m["content"]} for m in hist

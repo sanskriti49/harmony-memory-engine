@@ -105,17 +105,22 @@ function Shortcuts({ app }) {
 function Profile({ app }) {
   const [name, setName] = useState(""), [asking, setAsking] = useState("");
   const total = app.map.memories.length;
-  const kept = app.account ? "are stored in your account on this server. Chat text is never written to disk and clears when the server restarts."
-    : app.guest ? `are erased after a day away${app.accounts ? "" : " or when the server restarts"}. Chat text is never written to disk and clears when it restarts.` : "are stored on the computer running Harmony. Chat text is never written to disk and clears when it restarts.";
+  const saving = app.prefs.save_chats;
+  const kept = app.account ? "are stored in your account on this server." : app.guest ? `are erased after a day away${app.accounts ? "" : " or when the server restarts"}.` : "are stored on the computer running Harmony.";
   return html`<div class="form"><${NameForm} key=${app.callName} app=${app} action="Save" /></div>
     <${AccountSettings} app=${app} />
     <div class="form"><h3>Profiles</h3><p class="muted">Each profile has its own memories, chats, tasks and settings. ${app.account ? "They're all part of your account." : "Profiles aren't password protected."}</p>
       <ul class="shortcut-list">${app.profiles.map((p) => html`<li key=${p}><span class="avatar" aria-hidden="true">${p.slice(0, 1).toUpperCase()}</span><span class="switch-text">${p}</span>${p === app.user.name ? html`<small>In use</small>` : html`<${Button} kind="outline" onClick=${() => app.switchUser(p)}>Switch<//>`}</li>`)}</ul>
       <form class="form-model" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) app.switchUser(name.trim()); }}><label>New profile<input id="profile" maxlength="60" value=${name} placeholder="Work" onInput=${(e) => setName(e.target.value)} /></label><${Button} kind="outline" type="submit" disabled=${!name.trim()}>Create<//></form></div>
-    <div class="form"><h3>Your data</h3><p class="muted">Memories, tasks and settings ${kept}</p>
+    <div class="form"><h3>Your data</h3><p class="muted">Memories, tasks and settings ${kept}${!app.canSaveChats && " Chats clear when the server restarts."}</p>
+      ${app.canSaveChats ? html`<div class="switches"><${Switch} label="Save my chats" icon="chat" on=${saving} onChange=${(on) => (on ? app.saveChats(true) : setAsking("unsave"))}
+          hint=${saving ? "Kept until you delete them. Private chats are left out, and so are messages Harmony can tell are about health, money, religion, children or passwords." : "Off, so chats clear when the server restarts. Turning this on also saves the ones open now."} /></div>`
+        : app.accounts && html`<p class="hint-box">With an account you can save your chats too. <button type="button" class="text-btn" onClick=${() => app.openAccount("up")}>Create an account</button></p>`}
       <div class="row wrap"><${Button} kind="outline" onClick=${() => setAsking("reset")}>Reset settings<//><${Button} kind="danger-outline" onClick=${() => setAsking("erase")}>Erase everything<//></div></div>
     ${asking === "reset" && html`<${Confirm} title="Reset settings?" action="Reset settings" body="Everything you've customised for this profile, including shortcuts, goes back to how it started. Memories, chats and tasks stay."
       onConfirm=${app.resetPrefs} onClose=${() => setAsking("")} />`}
+    ${asking === "unsave" && html`<${Confirm} title="Stop saving chats?" action="Erase saved chats" body="Every saved chat is erased now. Chats still open on the server can be read until it restarts."
+      onConfirm=${() => app.saveChats(false)} onClose=${() => setAsking("")} />`}
     ${asking === "erase" && html`<${Confirm} title="Erase everything?" action="Erase everything" body=${`This permanently deletes ${plural(total, "memory", "memories")}, all tasks, chats and settings for ${app.displayName}. It can't be undone.`}
       onConfirm=${app.eraseAll} onClose=${() => setAsking("")} />`}`;
 }

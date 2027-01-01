@@ -60,7 +60,9 @@ function Chats({ app }) {
   const rest = app.threads.filter((t) => !t.pinned);
   const groups = [["Pinned", app.threads.filter((t) => t.pinned)], ["Today", rest.filter((t) => day(t) === today)],
     ["Yesterday", rest.filter((t) => day(t) === yesterday)], ["Earlier", rest.filter((t) => day(t) < yesterday)]];
-  return groups.filter(([, list]) => list.length).map(([name, list]) => html`<section key=${name} class="side-group"><h2>${name}</h2><ul>${list.map((t) => html`<${ChatRow} key=${t.thread_id} app=${app} thread=${t} active=${app.view === "chat" && app.chat.threadId === t.thread_id} />`)}</ul></section>`);
+  const lists = groups.filter(([, list]) => list.length).map(([name, list]) => html`<section key=${name} class="side-group"><h2>${name}</h2><ul>${list.map((t) => html`<${ChatRow} key=${t.thread_id} app=${app} thread=${t} active=${app.view === "chat" && app.chat.threadId === t.thread_id} />`)}</ul></section>`);
+  return html`${lists}${app.moreChats && html`<button type="button" class="text-btn side-more" onClick=${app.moreChats}>Show older chats</button>`}
+    ${app.ready && app.canSaveChats && !app.prefs.save_chats && app.threads.length > 0 && html`<p class="side-note">Chats clear when the server restarts. <a href="#settings/profile">Save them</a></p>`}`;
 }
 
 export function Sidebar({ app }) {

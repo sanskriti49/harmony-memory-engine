@@ -180,7 +180,7 @@ class MemoryEngine:
 
         first_idx = min(m["idx"] for m in usable)
         ctx = [(m["role"], m["content"]) for m in
-               self.repo.recent_messages(user_id, thread_id, limit=2, before_idx=first_idx)
+               self.repo.recent_messages(user_id, thread_id, limit=2, before_idx=first_idx, for_model=True)
                if not m["redacted"] and not m["no_store"] and m["observed_at"] <= observed]
         batch.all_records = self.repo.list_memories(user_id, include_expired=True, now=batch.now)
         existing = [r for r in batch.all_records if (r.expires_at is None or r.expires_at > batch.now)
@@ -286,6 +286,9 @@ class MemoryEngine:
             if rec.memory_id in current_by_id
         }
         plan = self.plan(batch)
+        if prefs.save_chats and any(str(r.get("reason", "")).startswith("privacy") for r in plan.rejected):
+            for message_id in batch.message_ids:
+                self.repo.unsave_message(user_id, message_id)
         if set(prefs.learn_kinds) != set(KINDS):
             allowed = [op for op in plan.ops if op.candidate is None or op.candidate.category in prefs.learn_kinds]
             plan.rejected += [{"action": op.reason, "reason": "kind_off"} for op in plan.ops if op not in allowed]
@@ -421,16 +424,19 @@ class MemoryEngine:
             worker.join()
 
     def delete_memories(self, user_id: str, memory_ids: list[str],
-                        requested_at: Optional[datetime] = None, *, keep_chats: bool = False) -> list[str]:
+                        requested_at: Optional[datetime] = None, *, keep_chats: bool = False,
+                        thread_id: Optional[str] = None, every_chat: bool = False) -> list[str]:
         with self.user_lock(user_id):
             self.verdicts.pop(user_id, None)
-            return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow(), keep_chats)
+            return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow(), keep_chats,
+                                             thread_id=thread_id, every_chat=every_chat)
 
     def delete_every_memory(self, user_id: str) -> int:
-        """Forget all memories, and the chat text they came from, but keep tasks and settings."""
+        """Forget all memories and all chat text, but keep tasks and settings."""
         with self.user_lock(user_id):
             self.reviews.clear(user_id)
-            return len(self.delete_memories(user_id, [m.memory_id for m in self.repo.list_memories(user_id, include_expired=True)]))
+            return len(self.delete_memories(user_id, [m.memory_id for m in self.repo.list_memories(user_id, include_expired=True)],
+                                            every_chat=True))
 
     def forget_working_state(self, user_id: str) -> None:
         """Drop what is held in process memory about this user's memories."""

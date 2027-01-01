@@ -73,7 +73,7 @@ Visitors can also paste their own API key to try other models. It answers only t
 
 ### Accounts
 
-With somewhere lasting to keep data, people can sign up with a username and password. They can still try Harmony as a guest first, and signing up keeps everything they have done so far. Their memories, tasks, settings and profiles then follow them to any device. Guests are erased after a day away, but not by a restart.
+With somewhere lasting to keep data, people can sign up with a username and password. They can still try Harmony as a guest first, and signing up keeps everything they have done so far. Their memories, tasks, settings and profiles then follow them to any device, and so do their chats if they turn on **Save my chats** in Settings. Guests are erased after a day away, but not by a restart.
 
 **Free, on Render:** its free plan wipes files whenever the server sleeps, so keep the data in a free Postgres database instead. [Neon](https://neon.com/pricing) works well: it needs no card, and wakes by itself.
 
@@ -143,7 +143,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `POST /chat` — send a message (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id`
 - `POST /chat/stream` — the same turn as server-sent events: `started`, `step`, `recalled`, `tool`, `reply`, `learned`, `done`. Send `turn_id` to be able to stop it, and `replaces` to try again after a failed reply
 - `POST /chat/stop` — stop the reply with that `turn_id`
-- `GET /users/{user_id}/threads?q=`, `GET /threads/{id}/messages` — list or search conversations held in process memory
+- `GET /users/{user_id}/threads?q=`, `GET /threads/{id}/messages` — list or search conversations that still have their text; `limit` is 50 unless given
 - `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
 - `GET`, `PATCH`, `DELETE /users/{user_id}/preferences` — see, change or reset settings
 - `POST /users/{user_id}/reviews/{review_id}` — keep or discard something Harmony asked to remember
@@ -178,9 +178,9 @@ To run the tests on Postgres as well, set `TEST_DATABASE_URL` to the address of 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **537 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **560 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
-- **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
+- **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. **Save my chats** (off by default, and not offered to guests) writes chats to the database as plain text, like memories. Private chats are never written, nor are messages recognised as being about health, money, religion, children or credentials, or the replies to them. That recognition is a best effort. Forgetting a memory erases the chats it was learned in and saved messages that mention it. Other saved chats stay readable, but the model no longer reads anything said before then. Turning the setting off erases every saved chat. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**
   - Clean Dec 15 run (`a5ff73a`, `tracked changes: False`, `93.7 s` cold MiniLM load): warm retrieval p95 = **31.1 / 69.3 / 144.2 ms**; warm chat overhead p95 = **377.1 / 423.8 / 288.0 ms** at 10, 50, and 200 memories (`n=10` and `n=50` saw warm-up spikes over 300 ms; `n=200` stayed within 300 ms). [Dec 15 benchmark](evaluation/reports/eval_latency_20261215T094526.md)
   - Earlier baselines measured **164.7 / 183.2 / 270.0 ms p95** on `7eaae0c` ([Dec 9 benchmark](evaluation/reports/eval_latency_20261209T140002.md)) and **381.7 / 207.7 / 274.2 ms p95** on [Dec 11](evaluation/reports/eval_latency_20261211T135202.md).

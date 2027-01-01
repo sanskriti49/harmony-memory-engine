@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any, Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validator
 
 from app.agent.curator import Curator
@@ -36,9 +36,9 @@ def memory_view(record: MemoryRecord) -> dict[str, Any]:
 # --- conversations -----------------------------------------------------------
 
 @router.get("/users/{user_id}/threads")
-def conversations(user_id: str, q: str = "", svc: Services = Depends(get_services)) -> list[dict]:
-    """Conversations still held in process memory. Text is never written to disk. `q` searches titles and messages."""
-    return svc.repo.conversations(user_id, query=q[:200])
+def conversations(user_id: str, q: str = "", limit: int = Query(50, ge=1, le=1000), svc: Services = Depends(get_services)) -> list[dict]:
+    """Saved conversations, and those still held in process memory. `q` searches titles and messages."""
+    return svc.repo.conversations(user_id, limit, query=q[:200])
 
 
 class ThreadEdit(BaseModel):
@@ -76,8 +76,10 @@ def get_preferences(user_id: str, svc: Services = Depends(get_services)) -> Pref
 
 
 @router.patch("/users/{user_id}/preferences")
-def change_preferences(user_id: str, body: dict[str, Any], svc: Services = Depends(get_services)) -> Preferences:
-    """Change any of the settings. The rest stay as they are."""
+def change_preferences(user_id: str, body: dict[str, Any], request: Request, svc: Services = Depends(get_services)) -> Preferences:
+    """Change any of the settings. The rest stay as they are. Turning `save_chats` off erases the saved chats."""
+    if body.get("save_chats") and svc.cfg.demo_mode and getattr(request.state, "account", None) is None:
+        raise HTTPException(403, "Create an account to save your chats.")
     with svc.engine.user_lock(user_id):
         try:
             return save_preferences(svc.repo, user_id, body)
@@ -87,8 +89,11 @@ def change_preferences(user_id: str, body: dict[str, Any], svc: Services = Depen
 
 @router.delete("/users/{user_id}/preferences")
 def reset_preferences(user_id: str, svc: Services = Depends(get_services)) -> Preferences:
-    svc.repo.save_preferences(user_id, {})
-    return Preferences()
+    """Put the settings back to how they started. Saved chats aren't a matter of taste, so they stay."""
+    with svc.engine.user_lock(user_id):
+        keep = {"save_chats": True} if load_preferences(svc.repo, user_id).save_chats else {}
+        svc.repo.save_preferences(user_id, keep)
+    return Preferences(**keep)
 
 
 @router.get("/threads/{thread_id}/messages")
@@ -96,12 +101,15 @@ def messages(thread_id: str, user_id: str, svc: Services = Depends(get_services)
     if svc.repo.thread_owner(thread_id) != user_id:
         raise HTTPException(404, "thread not found")
     guest, no_store = svc.repo.thread_memory_state(user_id, thread_id)
-    rows = svc.repo.recent_messages(user_id, thread_id, limit=200)
+    rows, cutoff = svc.repo.recent_messages(user_id, thread_id, limit=1000), svc.repo.history_cutoff(user_id)
+    shown = [not m["redacted"] and not m["missing"] for m in rows]
     return {"thread_id": thread_id, "guest": guest, "saving_enabled": not (guest or no_store),
             "clarification": svc.assistant.pending_clarification(user_id, thread_id),
             "messages": [{"message_id": m["message_id"], "role": m["role"], "at": m["observed_at"].isoformat(),
-                          "content": None if m["redacted"] or m["content"].startswith("[") and m["content"].endswith("]")
-                          else m["content"]} for m in rows]}
+                          "content": m["content"] if shown[i] and not (m["content"].startswith("[") and m["content"].endswith("]")) else None,
+                          # too private to save, rather than erased. An unsaved reply is only worth a mention if its question is there.
+                          "left_out": m["missing"] and not m["redacted"] and (m["role"] == "user" or (i > 0 and shown[i - 1])),
+                          "unread": cutoff is not None and m["observed_at"] <= cutoff} for i, m in enumerate(rows)]}
 
 
 # --- memories ----------------------------------------------------------------
