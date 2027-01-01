@@ -43,7 +43,7 @@ Try this:
 
 | | |
 |---|---|
-| **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. Its colour key shows what is known of each kind, and a card asks for one thing still missing. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
+| **Chat** | Replies appear as they are written, and **Stop** keeps what is there so far. The ring lights up the memories behind each reply. Its colour key shows what is known of each kind, and a card asks for one thing still missing. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. **Delete all** clears every memory and keeps your tasks and settings. |
 | **Languages** | Chat in any language your model knows. "Remember", "forget", "don't save this" and the privacy rules work in English, Hindi, Hinglish and Spanish. Memories are saved in English. |
 | **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday", "pay rent every 2 weeks") or have a time ("in 2 hours"), beside the dated memories coming up. |
@@ -141,7 +141,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 - `POST /threads` — create a user-scoped thread
 - `POST /chat` — send a message (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id`
-- `POST /chat/stream` — the same turn as server-sent events: `started`, `step`, `recalled`, `tool`, `reply`, `learned`, `done`. Send `turn_id` to be able to stop it, and `replaces` to try again after a failed reply
+- `POST /chat/stream` — the same turn as server-sent events: `started`, `step`, `recalled`, `tool`, `text` (a piece of the reply as it is written), `restart` (discard the pieces so far), `reply` (the whole of it), `learned`, `done`. Send `turn_id` to be able to stop it, and `replaces` to try again after a failed reply
 - `POST /chat/stop` — stop the reply with that `turn_id`
 - `GET /users/{user_id}/threads?q=`, `GET /threads/{id}/messages` — list or search conversations that still have their text; `limit` is 50 unless given
 - `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
@@ -178,7 +178,7 @@ To run the tests on Postgres as well, set `TEST_DATABASE_URL` to the address of 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **560 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **580 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. **Save my chats** (off by default, and not offered to guests) writes chats to the database as plain text, like memories. Private chats are never written, nor are messages recognised as being about health, money, religion, children or credentials, or the replies to them. That recognition is a best effort. Forgetting a memory erases the chats it was learned in and saved messages that mention it. Other saved chats stay readable, but the model no longer reads anything said before then. Turning the setting off erases every saved chat. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

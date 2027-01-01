@@ -66,8 +66,8 @@ function Message({ m, app, last, onPick }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(m.text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { app.toast("Couldn't copy. Select the text instead."); }
   };
-  return html`<div class=${cx("msg msg-bot", m.failed && "is-failed")}>
-    ${m.pending ? html`<p class="working" role="status"><span class="pulse"></span>${m.status || "Thinking"}…</p>` : html`<${Markdown} text=${asking ? m.text.split(" (1) ")[0] : m.text} />`}
+  return html`<div class=${cx("msg msg-bot", m.failed && "is-failed", m.pending && m.text && "is-writing")} aria-busy=${m.pending ? "true" : undefined}>
+    ${m.pending && !m.text ? html`<p class="working" role="status"><span class="pulse"></span>${m.status || "Thinking"}…</p>` : html`<${Markdown} text=${asking ? m.text.split(" (1) ")[0] : m.text} writing=${!!m.pending} />`}
     ${asking && html`<${Clarify} options=${m.clarification.options} onPick=${onPick} />`}
     ${m.failed && html`<${Button} kind="outline" onClick=${m.retry}>Try again<//>`}
     ${m.truncated && last && html`<${Button} kind="outline" onClick=${() => app.send("Continue")}>Continue<//>`}
@@ -76,6 +76,7 @@ function Message({ m, app, last, onPick }) {
     ${!m.pending && !m.failed && !m.clarification && html`<div class="msg-meta">
       ${used.length > 0 && html`<span class="used">${used.slice(0, 3).map((r) => html`<${Dot} key=${r.memory_id} kind=${r.kind} />`)} Used ${plural(used.length, "memory", "memories")}</span>`}
       ${tools.length > 0 && html`<span>${tools.join(", ").replace(/^./, (c) => c.toUpperCase())}</span>`}
+      ${m.halted && html`<span>Stopped</span>`}
       ${!m.stopped && html`<button type="button" class="text-btn" onClick=${copy}>${copied ? "Copied" : "Copy"}</button>`}
     </div>`}
   </div>`;
@@ -210,9 +211,12 @@ export function ChatView({ app }) {
   const { chat } = app;
   const [draft, setDraft] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
-  const input = useRef(), end = useRef();
+  const input = useRef(), end = useRef(), pane = useRef(), following = useRef(true);
   const count = chat.messages.length, lastMessage = chat.messages[count - 1];
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [count, lastMessage?.pending, lastMessage?.learned]);
+  useEffect(() => { following.current = true; end.current?.scrollIntoView({ block: "end" }); }, [count]);
+  // Keep up with a reply as it grows, unless the person has scrolled up to read.
+  useLayoutEffect(() => { if (following.current) end.current?.scrollIntoView({ block: "end" }); }, [lastMessage?.text, lastMessage?.pending, lastMessage?.learned]);
+  const onScroll = () => { const el = pane.current; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
   useEffect(() => { if (matchMedia("(min-width: 900px)").matches) (document.getElementById("your-name") || input.current)?.focus(); }, [chat.key]);
   useEffect(() => { if (app.draft) { setDraft(app.draft); app.setDraft(""); focus(); } }, [app.draft]);
   const focus = () => requestAnimationFrame(() => {
@@ -229,7 +233,7 @@ export function ChatView({ app }) {
         ${chat.saving ? html`<${Button} icon="lock" onClick=${() => setConfirmStop(true)}>Make off the record<//>`
           : html`<span class="muted"><${Icon} name="lock" size=${16} /> Off the record: nothing here is saved</span>`}
       </header>`}
-      <div class=${cx("chat-scroll", !count && "is-empty")}>
+      <div ref=${pane} class=${cx("chat-scroll", !count && "is-empty")} onScroll=${onScroll}>
         ${count ? html`<div class="messages" aria-live="polite">
             ${chat.messages.map((m, i) => html`<${Message} key=${m.id} m=${m} app=${app} last=${i === count - 1} onPick=${(answer, label) => app.send(answer, label)} />`)}
             <div ref=${end} class="chat-end"></div>

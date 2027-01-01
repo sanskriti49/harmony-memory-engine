@@ -16,6 +16,7 @@ import { IconButton } from "./ui.js";
 
 const VIEWS = { home: HomeView, chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView, settings: SettingsView };
 const CHATS = 50; // how many are listed at first, and how many more each time
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const EMPTY_MAP = { memories: [], links: [] };
 let nextId = 1;
 const newChat = (guest = false) => ({ key: nextId++, threadId: null, messages: [], guest, saving: true, busy: false });
@@ -156,7 +157,16 @@ function App({ session: began }) {
     // The first message turns the welcome screen into a conversation, so that change is animated.
     if (before.length) begin(); else await new Promise((done) => { swap(() => { begin(); done(); }, "talk"); });
     const patch = (change) => patchMessage(key, bot, change);
-    let answered = false, sent = null;
+    let answered = false, sent = null, written = "", shown = 0, frame = 0;
+    /** Providers send text in uneven lumps, so it's let out evenly: the further behind, the faster. */
+    const flow = () => {
+      frame = 0;
+      if (shown >= written.length) return;
+      const next = shown + Math.ceil((written.length - shown) / 12), space = written.indexOf(" ", next);
+      shown = calm.matches ? written.length : space > -1 && space - next < 24 ? space : next;
+      patch((m) => (m.pending ? { text: written.slice(0, shown) } : {}));
+      frame = requestAnimationFrame(flow);
+    };
     /** Send it again in place of the message that got no reply. */
     const retry = () => {
       setChat((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== bot && m.id !== mine.id) })); setTimeout(() => sendRef.current(text, label, chatRef.current, sent));
@@ -170,6 +180,8 @@ function App({ session: began }) {
       await api.chat({ user_id: user.id, thread_id: threadId, message: text, guest, turn_id: turn, ...(replaces ? { replaces } : {}) }, (e) => {
         if (e.type === "started") { sent = e.message_id; setChat((c) => (c.key === key ? { ...c, threadId: e.thread_id } : c)); }
         else if (e.type === "step" && STEPS[e.name]) patch({ status: STEPS[e.name] });
+        else if (e.type === "text") { written += e.text; frame ||= requestAnimationFrame(flow); }
+        else if (e.type === "restart") { written = ""; shown = 0; patch((m) => (m.pending ? { text: "" } : {})); }
         else if (e.type === "tool") patch((m) => ({ status: TOOLS[e.name] || m.status, tools: [...(m.tools || []).filter((t) => !(t.name === e.name && t.status === "running")), { name: e.name, status: e.status }] }));
         else if (e.type === "recalled") patch({ recalled: e.memories });
         else if (e.type === "error") fail(e.message);
@@ -179,7 +191,7 @@ function App({ session: began }) {
           const known = mapRef.current.memories;
           setChat((c) => {
             if (c.key !== key) return c;
-            let messages = c.messages.map((m) => (m.id === bot ? { ...m, pending: false, text: e.status === "stopped" ? "Stopped." : e.reply || "", stopped: e.status === "stopped", truncated: e.truncated, failed: e.status === "degraded", retry, clarification: e.clarification,
+            let messages = c.messages.map((m) => (m.id === bot ? { ...m, pending: false, text: e.reply || (e.status === "stopped" ? "Stopped." : ""), stopped: e.status === "stopped" && !e.reply, halted: e.status === "stopped" && !!e.reply, truncated: e.truncated, failed: e.status === "degraded", retry, clarification: e.clarification,
               recalled: [...(m.recalled || []), ...e.memory_ids.filter((x) => !m.recalled?.some((r) => r.memory_id === x))
                 .map((x) => known.find((k) => k.memory_id === x)).filter(Boolean).map((k) => ({ ...k, score: 0.5, reasons: ["looked_up"] }))] } : m));
             if (e.history_retired) {
@@ -192,7 +204,7 @@ function App({ session: began }) {
       }, stopper.signal);
       if (!answered) patch((m) => (m.failed ? {} : { pending: false, failed: true, text: "The reply was cut off. Please try again." }));
     } catch (e) {
-      if (stopper.signal.aborted) patch({ pending: false, stopped: true, text: "Stopped." });
+      if (stopper.signal.aborted) patch((m) => (m.text ? { pending: false, halted: true } : { pending: false, stopped: true, text: "Stopped." }));
       else if (!answered) fail(e.message);
     }
     setChat((c) => (c.key === key ? { ...c, busy: false } : c));
