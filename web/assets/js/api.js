@@ -92,7 +92,7 @@ export const api = {
   tuneUp: (user) => request("POST", `${u(user)}/tune-up`),
   applyTuneUp: (user, body) => request("POST", `${u(user)}/tune-up/apply`, body),
   dismiss: (user, id) => request("POST", `${u(user)}/tune-up/${e(id)}/dismiss`),
-  threads: (user, q = "") => request("GET", `${u(user)}/threads${q ? `?q=${e(q)}` : ""}`),
+  threads: (user, q = "", limit = 50) => request("GET", `${u(user)}/threads?limit=${limit}${q ? `&q=${e(q)}` : ""}`),
   labelThread: (user, id, changes) => request("PATCH", `/threads/${e(id)}`, { user_id: user, ...changes }),
   deleteThread: (user, id) => request("DELETE", `/threads/${e(id)}?user_id=${e(user)}`),
   prefs: (user) => request("GET", `${u(user)}/preferences`),

@@ -22,7 +22,8 @@ from app.memory.contracts import (
     OperationResult,
     OperationType,
 )
-from app.memory.privacy import check_persistable
+from app.memory.privacy import check_persistable, lexicon_categories
+from app.memory.text import content_stems, overlap
 
 
 _SOURCE_REFERENCE = re.compile(
@@ -56,8 +57,11 @@ class WriteRejectedError(RepositoryError):
 _UNSET: Any = object()
 
 REDACTED_PLACEHOLDER = "[removed at user request]"
-VOLATILE_PLACEHOLDER = "[conversation text is temporary]"
+VOLATILE_PLACEHOLDER = "[conversation text is temporary]"  # the text, if any, is only in process memory
 TRANSCRIPT_CACHE_LIMIT = 2048
+REPEATS_IT = 0.6  # how much of what a forgotten memory is about a saved message has to mention to go with it
+_VERBS = re.compile(r"\b(?:loves?|likes?|enjoys?|hates?|dislikes?|works?|lives?|wants?|called|names?|favou?rite)\b", re.I)  # "You like tea" repeats "Loves tea"
+_SAVED = "redacted = 0 AND content <> ?"  # the ? is VOLATILE_PLACEHOLDER
 
 _EXTRA_SCHEMA = [
     """CREATE TABLE IF NOT EXISTS threads (
@@ -190,13 +194,19 @@ def _decode_vector(raw: str | bytes | None) -> list[float] | None:
 
 
 class SQLiteMemoryRepository:
-    """SQLite-backed repository enforcing user isolation and optimistic concurrency."""
+    """SQLite-backed repository enforcing user isolation and optimistic concurrency.
+
+    Chat text stays in process memory. It is also written to messages.content for people who chose to
+    save their chats, except in private chats and where it touches on something Harmony never saves.
+    """
+
+    _FOLD = "fold({})"  # SQL that lowers case in any language
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self._transcript: OrderedDict[str, tuple[str, str, datetime, str]] = OrderedDict()
         self._transcript_lock = threading.Lock()
-        self._thread_labels: dict[str, dict[str, Any]] = {}  # names and pins live and die with the chat text
+        self._thread_labels: dict[str, dict[str, Any]] = {}  # names and pins of chats that aren't saved
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -217,6 +227,7 @@ class SQLiteMemoryRepository:
             conn.execute("PRAGMA busy_timeout = 10000;")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA secure_delete = ON;")
+            conn.create_function("fold", 1, lambda text: text and text.casefold(), deterministic=True)
             yield conn
         finally:
             conn.close()
@@ -308,6 +319,9 @@ class SQLiteMemoryRepository:
             tcols = {r["name"] for r in conn.execute("PRAGMA table_info(threads);")}
             if "guest" not in tcols:
                 conn.execute("ALTER TABLE threads ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
+            if "title" not in tcols:
+                conn.execute("ALTER TABLE threads ADD COLUMN title TEXT")
+                conn.execute("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
             if "repeats" not in {r["name"] for r in conn.execute("PRAGMA table_info(tasks);")}:
                 conn.execute("ALTER TABLE tasks ADD COLUMN repeats TEXT")
                 conn.execute("ALTER TABLE tasks ADD COLUMN repeats_from TEXT")
@@ -925,6 +939,7 @@ class SQLiteMemoryRepository:
     def set_thread_do_not_store(self, user_id: str, thread_id: str,
                                 requested_at: datetime | None = None) -> int:
         at = requested_at or _utc_now()
+        repeats = self._saved_repeats(user_id, learned_in=thread_id)
         with self.transaction() as conn:
             conn.execute(
                 "UPDATE threads SET do_not_store = 1 WHERE user_id = ? AND thread_id = ?;",
@@ -948,7 +963,8 @@ class SQLiteMemoryRepository:
             deleted = self._forget_memories_tx(conn, user_id, ids, at)
             conn.execute("DELETE FROM tasks WHERE user_id = ? AND source_thread_id = ?", (user_id, thread_id))
             if deleted:
-                self._retire_history_tx(conn, user_id, at, bulk=False)
+                self._retire_history_tx(conn, user_id, at, threads={thread_id}, messages=repeats)
+            self._tidy_labels_tx(conn, user_id)
         if deleted:
             self._drop_transcript(user_id, before=at)
         self._drop_transcript(user_id, thread_id=thread_id)
@@ -964,6 +980,7 @@ class SQLiteMemoryRepository:
     def set_thread_guest(self, user_id: str, thread_id: str) -> None:
         with self.transaction() as conn:
             conn.execute("UPDATE threads SET guest = 1 WHERE user_id = ? AND thread_id = ?", (user_id, thread_id))
+            self._erase_saved_tx(conn, user_id, thread_id)
         self._drop_transcript(user_id, thread_id=thread_id)
 
     def thread_do_not_store(self, user_id: str, thread_id: str) -> bool:
@@ -994,11 +1011,12 @@ class SQLiteMemoryRepository:
         message_id: Optional[str] = None,
         idx: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Persist message identity and order. Conversation text stays in process memory."""
+        """Persist message identity and order. The text is written too only if this person saves their chats."""
         observed_iso = _to_iso_us(observed_at)
         with self.transaction() as conn:
             owner = conn.execute(
-                "SELECT user_id FROM threads WHERE thread_id = ?;", (thread_id,)
+                """SELECT t.user_id, t.guest, t.do_not_store, p.payload_json FROM threads t
+                   LEFT JOIN user_preferences p ON p.user_id = t.user_id WHERE t.thread_id = ?""", (thread_id,)
             ).fetchone()
             if owner is None or owner["user_id"] != user_id:
                 raise MemoryNotFoundError(f"Thread '{thread_id}' not found for user '{user_id}'.")
@@ -1022,12 +1040,17 @@ class SQLiteMemoryRepository:
             mid = message_id or f"{thread_id}:m{idx}"
             cutoff = self._history_cutoff_tx(conn, user_id)
             hidden = bool(cutoff and observed_iso <= cutoff)
+            save = (self._saves_chats(owner["payload_json"]) and not (hidden or owner["guest"] or owner["do_not_store"])
+                    and not lexicon_categories(content))
+            if save and role == "assistant":  # a reply can give away what it answers
+                asked = conn.execute("SELECT content, redacted FROM messages WHERE thread_id = ? AND idx = ?", (thread_id, idx - 1)).fetchone()
+                save = asked is None or not asked["redacted"] and asked["content"] != VOLATILE_PLACEHOLDER
             conn.execute(
                 """
                 INSERT INTO messages (message_id, thread_id, user_id, idx, role, content, observed_at, no_store, redacted)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (mid, thread_id, user_id, idx, role, VOLATILE_PLACEHOLDER, observed_iso, int(hidden), int(hidden)),
+                (mid, thread_id, user_id, idx, role, content if save else VOLATILE_PLACEHOLDER, observed_iso, int(hidden), int(hidden)),
             )
             out = dict(conn.execute("SELECT * FROM messages WHERE message_id = ?;", (mid,)).fetchone())
             out["observed_at"] = _from_iso(out["observed_at"])
@@ -1045,7 +1068,7 @@ class SQLiteMemoryRepository:
         if not out["redacted"]:
             with self._transcript_lock:
                 entry = self._transcript.get(out["message_id"])
-            out["content"] = entry[3] if entry else None
+            out["content"] = entry[3] if entry else out["content"] if out["content"] != VOLATILE_PLACEHOLDER else None
         else:
             out["content"] = None
         return out
@@ -1073,10 +1096,17 @@ class SQLiteMemoryRepository:
         return self._visible_message(row)
 
     def recent_messages(
-        self, user_id: str, thread_id: str, limit: int = 8, before_idx: Optional[int] = None
+        self, user_id: str, thread_id: str, limit: int = 8, before_idx: Optional[int] = None, *, for_model: bool = False
     ) -> list[dict[str, Any]]:
-        """Last `limit` transcript messages of one thread (oldest first)."""
+        """Last `limit` transcript messages of one thread (oldest first).
+
+        `for_model` leaves out those without text, and those from before something was forgotten: a saved chat
+        may mention it in other words.
+        """
+        cutoff = None
         with self._connect() as conn:
+            if for_model:
+                cutoff = self._history_cutoff_tx(conn, user_id)
             if before_idx is None:
                 rows = conn.execute(
                     "SELECT * FROM messages WHERE user_id = ? AND thread_id = ? ORDER BY idx DESC LIMIT ?;",
@@ -1088,8 +1118,11 @@ class SQLiteMemoryRepository:
                        ORDER BY idx DESC LIMIT ?;""",
                     (user_id, thread_id, before_idx, limit),
                 ).fetchall()
-        result = [self._visible_message(row) for row in reversed(rows)]
+        result = [self._visible_message(row) for row in reversed(rows) if not (cutoff and row["observed_at"] <= cutoff)]
+        if for_model:
+            return [message for message in result if message["content"] is not None]
         for message in result:
+            message["missing"] = message["content"] is None
             message["content"] = message["content"] or REDACTED_PLACEHOLDER
         return result
 
@@ -1133,6 +1166,12 @@ class SQLiteMemoryRepository:
             ).fetchone()
         return _from_iso(row["forget_all_before"]) if row and row["forget_all_before"] else None
 
+    def history_cutoff(self, user_id: str) -> Optional[datetime]:
+        """When something was last forgotten. The model reads nothing said before it."""
+        with self._connect() as conn:
+            cutoff = self._history_cutoff_tx(conn, user_id)
+        return _from_iso(cutoff) if cutoff else None
+
     @staticmethod
     def _history_cutoff_tx(conn: sqlite3.Connection, user_id: str) -> str | None:
         row = conn.execute(
@@ -1140,7 +1179,12 @@ class SQLiteMemoryRepository:
         ).fetchone()
         return max(row["forget_all_before"], row["history_before"] or "") if row else None
 
-    def _retire_history_tx(self, conn: sqlite3.Connection, user_id: str, at: datetime, *, bulk: bool) -> None:
+    def _retire_history_tx(self, conn: sqlite3.Connection, user_id: str, at: datetime, *, bulk: bool = False,
+                           every_chat: bool = False, threads: Iterable[str] = (), messages: Iterable[str] = ()) -> None:
+        """Nothing said before `at` is learned from or read by the model again, and its text is erased.
+
+        Saved chats stay for their owner to read, apart from `threads` and `messages`, unless `bulk` or `every_chat`.
+        """
         ts = _to_iso_us(at)
         conn.execute(
             """INSERT INTO user_watermarks (user_id, forget_all_before, history_before)
@@ -1152,11 +1196,15 @@ class SQLiteMemoryRepository:
             (user_id, ts if bulk else "", ts),
         )
 
-        conn.execute(
-            """UPDATE messages SET content = ?, redacted = 1, no_store = 1
-               WHERE user_id = ? AND observed_at <= ? AND redacted = 0""",
-            (REDACTED_PLACEHOLDER, user_id, ts),
-        )
+        erase = "UPDATE messages SET content = ?, redacted = 1, no_store = 1 WHERE user_id = ? AND observed_at <= ? AND redacted = 0"
+        if bulk or every_chat:
+            conn.execute(erase, (REDACTED_PLACEHOLDER, user_id, ts))
+        else:
+            conn.execute(f"{erase} AND content = ?", (REDACTED_PLACEHOLDER, user_id, ts, VOLATILE_PLACEHOLDER))
+            for column, ids in (("thread_id", threads), ("message_id", messages)):
+                conn.executemany(f"{erase} AND {column} = ?", [(REDACTED_PLACEHOLDER, user_id, ts, one) for one in ids])
+            conn.execute("UPDATE messages SET no_store = 1 WHERE user_id = ? AND observed_at <= ? AND no_store = 0", (user_id, ts))
+        self._tidy_labels_tx(conn, user_id)
         conn.execute(
             """UPDATE extraction_jobs SET status = 'cancelled', updated_at = ? WHERE user_id = ?
                AND status IN ('pending', 'running', 'failed') AND message_id IN
@@ -1164,10 +1212,10 @@ class SQLiteMemoryRepository:
             (_to_iso(_utc_now()), user_id, user_id, ts),
         )
 
-    def retire_history(self, user_id: str, at: datetime) -> None:
+    def retire_history(self, user_id: str, at: datetime, thread_id: Optional[str] = None) -> None:
         """Suppress pending and historical disclosures when forgetting finds no saved row."""
         with self.transaction() as conn:
-            self._retire_history_tx(conn, user_id, at, bulk=False)
+            self._retire_history_tx(conn, user_id, at, threads=[thread_id] if thread_id else [])
         self._drop_transcript(user_id, before=at)
 
     def _write_guard_tx(
@@ -1322,6 +1370,9 @@ class SQLiteMemoryRepository:
         memory_ids: list[str],
         requested_at: datetime,
         keep_chats: bool = False,
+        *,
+        thread_id: Optional[str] = None,
+        every_chat: bool = False,
     ) -> list[str]:
         """Forget specific memories in one transaction. Returns ids actually deleted.
 
@@ -1332,11 +1383,17 @@ class SQLiteMemoryRepository:
 
         With `keep_chats`, chat text stays readable. What the memory came from is still
         suppressed, so it can't be learned from there again.
+
+        Of the chats someone saves, those it was learned in go, along with `thread_id` and any message that repeats it.
         """
+        repeats = [] if keep_chats or every_chat else self._saved_repeats(user_id, memory_ids)
         with self.transaction() as conn:
+            threads = {thread_id} if thread_id else set()
+            if not keep_chats and not every_chat:
+                threads |= self._learned_in_tx(conn, user_id, memory_ids)
             deleted = self._forget_memories_tx(conn, user_id, memory_ids, requested_at)
             if deleted and not keep_chats:
-                self._retire_history_tx(conn, user_id, requested_at, bulk=False)
+                self._retire_history_tx(conn, user_id, requested_at, every_chat=every_chat, threads=threads, messages=repeats)
         if deleted and not keep_chats:
             self._drop_transcript(user_id, before=requested_at)
         return deleted
@@ -1471,47 +1528,181 @@ class SQLiteMemoryRepository:
         return [dict(row) for row in rows]
 
     def label_thread(self, user_id: str, thread_id: str, **changes: Any) -> None:
-        """Name or pin a conversation that is still in process memory."""
+        """Name or pin a conversation that still has its text. A saved chat's label is saved with it."""
+        with self.transaction() as conn:
+            saved = conn.execute(f"SELECT 1 FROM messages WHERE user_id = ? AND thread_id = ? AND {_SAVED} LIMIT 1",
+                                 (user_id, thread_id, VOLATILE_PLACEHOLDER)).fetchone() is not None
+            if saved:
+                if private := lexicon_categories(changes.get("title") or ""):
+                    raise WriteRejectedError(f"privacy_lexicon:{private[0]}")
+                if "title" in changes:
+                    conn.execute("UPDATE threads SET title = ? WHERE user_id = ? AND thread_id = ?", (changes["title"] or None, user_id, thread_id))
+                if "pinned" in changes:
+                    conn.execute("UPDATE threads SET pinned = ? WHERE user_id = ? AND thread_id = ?", (int(changes["pinned"]), user_id, thread_id))
         with self._transcript_lock:
-            if not any(uid == user_id and tid == thread_id for uid, tid, _, _ in self._transcript.values()):
+            if any(uid == user_id and tid == thread_id for uid, tid, _, _ in self._transcript.values()):
+                self._thread_labels.setdefault(thread_id, {}).update(changes)
+            elif not saved:
                 raise MemoryNotFoundError("conversation not found")
-            self._thread_labels.setdefault(thread_id, {}).update(changes)
 
     def drop_conversation(self, user_id: str, thread_id: str) -> None:
         """Forget the text of one conversation. Memories learned from it stay."""
+        with self.transaction() as conn:
+            self._erase_saved_tx(conn, user_id, thread_id)
         self._drop_transcript(user_id, thread_id=thread_id)
 
     def conversations(self, user_id: str, limit: int = 50, query: str = "") -> list[dict[str, Any]]:
-        """Threads whose text is still in process memory, most recent first. `query` keeps those that mention it."""
+        """Threads that still have their text, most recent first. `query` keeps those that mention it.
+
+        Pinned ones are always among the first `limit`.
+        """
         wanted = " ".join(query.split()).casefold()
         latest: dict[str, dict[str, Any]] = {}
         with self._transcript_lock:
-            entries = [(mid, tid, observed, content) for mid, (uid, tid, observed, content)
-                       in self._transcript.items() if uid == user_id]
+            entries = [(tid, observed, content) for uid, tid, observed, content in self._transcript.values() if uid == user_id]
             labels = {tid: dict(label) for tid, label in self._thread_labels.items()}
-        for mid, tid, observed, content in entries:
-            item = latest.setdefault(tid, {"thread_id": tid, "title": labels.get(tid, {}).get("title") or content,
-                                           "pinned": bool(labels.get(tid, {}).get("pinned")), "message_count": 0})
+
+        def excerpt(content: str) -> Optional[str]:
             text = " ".join(content.split())
-            at = text.casefold().find(wanted) if wanted else -1
-            if at >= 0:
-                item.setdefault("excerpt", ("…" if at > 30 else "") + text[max(0, at - 30):at + len(wanted) + 60])
+            at = text.casefold().find(wanted)
+            return ("…" if at > 30 else "") + text[max(0, at - 30):at + len(wanted) + 60] if at >= 0 else None
+
+        for tid, observed, content in entries:
+            label = labels.get(tid, {})
+            item = latest.setdefault(tid, {"thread_id": tid, "title": label.get("title") or content, "began": observed,
+                                           "pinned": bool(label.get("pinned")), "message_count": 0})
+            if wanted and "excerpt" not in item and (found := excerpt(content)):
+                item["excerpt"] = found
             item["message_count"] += 1
             item["updated_at"] = max(item.get("updated_at", observed), observed)
         if wanted:
             latest = {tid: t for tid, t in latest.items() if "excerpt" in t or wanted in t["title"].casefold()}
-        if not latest:
-            return []
-        marks = ",".join("?" * len(latest))
         with self._connect() as conn:
+            for row in self._saved_conversations(conn, user_id, limit, wanted):
+                began, updated = _from_iso(row["began"]), _from_iso(row["updated"])
+                item = latest.setdefault(row["thread_id"], {"thread_id": row["thread_id"], "title": row["opening"], "began": began,
+                                                            "message_count": 0, "updated_at": updated})
+                if row["title"] or (began < item["began"] and not labels.get(row["thread_id"], {}).get("title")):
+                    item["title"] = row["title"] or row["opening"]
+                item |= {"pinned": bool(row["pinned"]), "message_count": max(item["message_count"], row["messages"]),
+                         "updated_at": max(item["updated_at"], updated)}
+                if row["hit"] and "excerpt" not in item:
+                    item["excerpt"] = excerpt(row["hit"]) or " ".join(row["hit"].split())[:90]
+            if not latest:
+                return []
+            marks = ",".join("?" * len(latest))
             rows = conn.execute(
                 f"SELECT thread_id, guest, do_not_store FROM threads WHERE user_id = ? AND thread_id IN ({marks})",
                 (user_id, *latest),
             ).fetchall()
         for row in rows:
             latest[row["thread_id"]] |= {"guest": bool(row["guest"]), "saving_enabled": not (row["guest"] or row["do_not_store"])}
-        ordered = sorted((t for t in latest.values() if "guest" in t), key=lambda t: t["updated_at"], reverse=True)[:limit]
-        return [{**t, "title": " ".join(t["title"].split())[:80], "updated_at": _to_iso(t["updated_at"])} for t in ordered]
+        newest = sorted((t for t in latest.values() if "guest" in t), key=lambda t: t["updated_at"], reverse=True)
+        kept = {t["thread_id"] for t in sorted(newest, key=lambda t: not t["pinned"])[:limit]}
+        return [{**{k: v for k, v in t.items() if k != "began"}, "title": " ".join(t["title"].split())[:80], "updated_at": _to_iso(t["updated_at"])}
+                for t in newest if t["thread_id"] in kept]
+
+    def _saved_conversations(self, conn: Any, user_id: str, limit: int, wanted: str) -> list[Any]:
+        """Saved threads. The database does the searching, so chat text isn't downloaded just to list it."""
+        like = "%" + re.sub(r"([!%_])", r"!\1", wanted) + "%"
+        hit, only, params = "NULL", "", [user_id, VOLATILE_PLACEHOLDER, user_id]
+        if wanted:
+            matches = f"{self._FOLD.format('m.content')} LIKE ? ESCAPE '!'"
+            hit = f"(SELECT m.content FROM messages m WHERE m.thread_id = t.thread_id AND {_SAVED} AND {matches} ORDER BY m.idx LIMIT 1)"
+            only = f"WHERE hit IS NOT NULL OR {self._FOLD.format('title')} LIKE ? ESCAPE '!'"
+            params = [VOLATILE_PLACEHOLDER, like, *params, like]
+        return conn.execute(
+            f"""SELECT * FROM (
+                    SELECT t.thread_id, t.title, t.pinned, s.messages, s.updated, o.observed_at AS began,
+                           substr(o.content, 1, 300) AS opening, {hit} AS hit
+                    FROM (SELECT thread_id, COUNT(*) AS messages, MAX(observed_at) AS updated, MIN(idx) AS opens
+                          FROM messages WHERE user_id = ? AND {_SAVED} GROUP BY thread_id) s
+                    JOIN threads t ON t.thread_id = s.thread_id AND t.user_id = ?
+                    JOIN messages o ON o.thread_id = s.thread_id AND o.idx = s.opens) found
+                {only} ORDER BY pinned DESC, updated DESC LIMIT ?""", (*params, limit)).fetchall()
+
+    # --- saved chats ---------------------------------------------------------
+
+    @staticmethod
+    def _saves_chats(payload: Optional[str]) -> bool:
+        return json.loads(payload or "{}").get("save_chats") is True
+
+    def _save_open_chats_tx(self, conn: Any, user_id: str) -> None:
+        """Write down the chats that are open now, by the same rules as new messages."""
+        with self._transcript_lock:
+            texts = {mid: content for mid, (uid, _, _, content) in self._transcript.items() if uid == user_id}
+            labels = {tid: dict(label) for tid, label in self._thread_labels.items()}
+        rows = conn.execute(
+            """SELECT m.message_id, m.thread_id, m.idx, m.role FROM messages m JOIN threads t ON t.thread_id = m.thread_id
+               WHERE m.user_id = ? AND m.redacted = 0 AND t.guest = 0 AND t.do_not_store = 0 ORDER BY m.thread_id, m.idx""", (user_id,)).fetchall()
+        saved: dict[tuple[str, int], tuple[str, str]] = {}
+        for row in rows:
+            text, at = texts.get(row["message_id"]), (row["thread_id"], row["idx"])
+            if text and not lexicon_categories(text) and (row["role"] != "assistant" or (row["thread_id"], row["idx"] - 1) in saved):
+                saved[at] = (text, row["message_id"])
+        conn.executemany("UPDATE messages SET content = ? WHERE message_id = ?", list(saved.values()))
+        for thread_id in {tid for tid, _ in saved} & set(labels):
+            title = labels[thread_id].get("title") or None
+            conn.execute("UPDATE threads SET title = ?, pinned = ? WHERE thread_id = ?",
+                         (None if title and lexicon_categories(title) else title, int(bool(labels[thread_id].get("pinned"))), thread_id))
+
+    def _erase_saved_tx(self, conn: Any, user_id: str, thread_id: Optional[str] = None) -> None:
+        """Take one chat, or all of them, back out of the database."""
+        only, which = (" AND thread_id = ?", (thread_id,)) if thread_id else ("", ())
+        conn.execute(f"UPDATE messages SET content = ? WHERE user_id = ? AND {_SAVED}{only}",
+                     (VOLATILE_PLACEHOLDER, user_id, VOLATILE_PLACEHOLDER, *which))
+        self._tidy_labels_tx(conn, user_id)
+
+    @staticmethod
+    def _tidy_labels_tx(conn: Any, user_id: str) -> None:
+        """A chat's name can say what it was about, so it goes with the last of the text."""
+        conn.execute(f"""UPDATE threads SET title = NULL, pinned = 0 WHERE user_id = ? AND (title IS NOT NULL OR pinned = 1)
+                         AND thread_id NOT IN (SELECT thread_id FROM messages WHERE user_id = ? AND {_SAVED})""",
+                     (user_id, user_id, VOLATILE_PLACEHOLDER))
+
+    def unsave_message(self, user_id: str, message_id: str) -> None:
+        """Take a message and its reply back out of the database, because it turned out to be private."""
+        with self.transaction() as conn:
+            row = conn.execute("SELECT thread_id, idx FROM messages WHERE user_id = ? AND message_id = ?", (user_id, message_id)).fetchone()
+            if row is not None:
+                conn.execute(f"""UPDATE messages SET content = ? WHERE thread_id = ? AND {_SAVED}
+                                 AND (idx = ? OR (idx = ? AND role = 'assistant'))""",
+                             (VOLATILE_PLACEHOLDER, row["thread_id"], VOLATILE_PLACEHOLDER, row["idx"], row["idx"] + 1))
+                self._tidy_labels_tx(conn, user_id)
+
+    @staticmethod
+    def _learned_in_tx(conn: Any, user_id: str, memory_ids: Iterable[str]) -> set[str]:
+        """The chats these memories came from."""
+        threads: set[str] = set()
+        for memory_id in memory_ids:
+            row = conn.execute("SELECT source_conversation_id, metadata_json FROM memories WHERE user_id = ? AND memory_id = ?",
+                               (user_id, memory_id)).fetchone()
+            if row is None:
+                continue
+            threads.add(row["source_conversation_id"] or "")
+            for source in json.loads(row["metadata_json"] or "{}").get("provenance") or []:
+                said = conn.execute("SELECT thread_id FROM messages WHERE user_id = ? AND message_id = ?", (user_id, str(source))).fetchone()
+                threads.add(said["thread_id"] if said else "")
+        return threads - {""}
+
+    def _saved_repeats(self, user_id: str, memory_ids: Iterable[str] = (), learned_in: Optional[str] = None) -> list[str]:
+        """Saved messages that say what these memories say, wherever they are. Read before the transaction, which others wait for."""
+        with self._connect() as conn:
+            said = conn.execute(f"SELECT message_id, thread_id, idx, role, content FROM messages WHERE user_id = ? AND {_SAVED} ORDER BY thread_id, idx",
+                                (user_id, VOLATILE_PLACEHOLDER)).fetchall()
+            if not said:
+                return []
+            wanted = set(memory_ids)
+            values = [row["value"] for row in conn.execute("SELECT memory_id, value, source_conversation_id FROM memories WHERE user_id = ?", (user_id,))
+                      if row["memory_id"] in wanted or (learned_in and row["source_conversation_id"] == learned_in)]
+        about = [_VERBS.sub(" ", value) if content_stems(_VERBS.sub(" ", value)) else value for value in values]
+        repeats, before = [], None
+        for row in said:  # a reply goes with the message it answers
+            if (row["role"] == "assistant" and before == (row["thread_id"], row["idx"] - 1)
+                    or any(overlap(value, row["content"]) >= REPEATS_IT for value in about)):
+                repeats.append(row["message_id"])
+                before = (row["thread_id"], row["idx"])
+        return repeats
 
     # --- whole workspaces ----------------------------------------------------
 
@@ -1543,7 +1734,13 @@ class SQLiteMemoryRepository:
         return json.loads(row["payload_json"]) if row else {}
 
     def save_preferences(self, user_id: str, values: dict[str, Any]) -> None:
+        """Turning `save_chats` on writes down the chats open now. Turning it off erases every saved one."""
         with self.transaction() as conn:
+            before = conn.execute("SELECT payload_json FROM user_preferences WHERE user_id = ?", (user_id,)).fetchone()
+            if values.get("save_chats") is not True and before and self._saves_chats(before["payload_json"]):
+                self._erase_saved_tx(conn, user_id)
+            elif values.get("save_chats") is True and not (before and self._saves_chats(before["payload_json"])):
+                self._save_open_chats_tx(conn, user_id)
             if values:
                 conn.execute("""INSERT INTO user_preferences (user_id, payload_json) VALUES (?, ?)
                                 ON CONFLICT(user_id) DO UPDATE SET payload_json = excluded.payload_json""",

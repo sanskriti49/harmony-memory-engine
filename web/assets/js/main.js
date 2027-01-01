@@ -15,12 +15,13 @@ import { Palette } from "./palette.js";
 import { IconButton } from "./ui.js";
 
 const VIEWS = { home: HomeView, chat: ChatView, memory: MemoryView, tasks: TasksView, tune: TuneView, settings: SettingsView };
+const CHATS = 50; // how many are listed at first, and how many more each time
 const EMPTY_MAP = { memories: [], links: [] };
 let nextId = 1;
 const newChat = (guest = false) => ({ key: nextId++, threadId: null, messages: [], guest, saving: true, busy: false });
 const userId = (name) => name.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "me";
 const readPlace = () => { const [view, section = ""] = location.hash.slice(1).split("/"); return VIEWS[view] ? { view, section } : { view: view ? "chat" : "home", section: "" }; };
-const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], accent: "ink",
+const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], save_chats: false, accent: "ink",
   text_size: "medium", density: "comfortable", start_view: "chat", nav_order: ["chat", "memory", "tasks", "tune"], nav_hidden: [], show_up_next: true, show_chats: true, shortcuts: [] };
 const COMMANDS = [
   { label: "Plan my day", prompt: "Plan my day" }, { label: "What do you remember about me?", prompt: "What do you remember about me?" },
@@ -39,18 +40,19 @@ function App({ session: began }) {
   const [prefs, setPrefsState] = useState(DEFAULT_PREFS), [theme, setThemeState] = useState(() => localStorage.getItem("harmony.theme") || "system");
   const [collapsed, setCollapsed] = useState(() => store.get("sidebar.collapsed", false)), [palette, setPalette] = useState(false);
   const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
-  const [map, setMap] = useState(EMPTY_MAP), [tasks, setTasks] = useState([]), [threads, setThreads] = useState([]);
+  const [map, setMap] = useState(EMPTY_MAP), [tasks, setTasks] = useState([]), [threads, setThreads] = useState([]), [chatLimit, setChatLimit] = useState(CHATS);
   const [tune, setTune] = useState(null), [tuning, setTuning] = useState(false);
   const [model, setModel] = useState(null), [ready, setReady] = useState(false), [models, setModels] = useState([]), [pastedKey, setPastedKey] = useState("");
   const [chat, setChat] = useState(() => newChat());
   const [selected, setSelected] = useState(null), [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState(null);
-  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), checked = useRef(0), active = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
+  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), checked = useRef(0), active = useRef(null), prefsRef = useRef(prefs), limitRef = useRef(CHATS), place = useRef({ view, section });
   current.current = user.id;
   chatRef.current = chat;
   mapRef.current = map;
   prefsRef.current = prefs;
+  limitRef.current = chatLimit;
 
   const toast = useCallback((text) => setNotice({ text, id: nextId++ }), []);
   useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(null), 4500); return () => clearTimeout(t); }, [notice]);
@@ -92,14 +94,14 @@ function App({ session: began }) {
   const refresh = useCallback(async (what = "all") => {
     const id = current.current, jobs = [];
     if (what === "all" || what === "memory") jobs.push(load(id, api.map, setMap), load(id, api.tuneUp, setTune));
-    if (what !== "tasks") jobs.push(load(id, api.threads, setThreads));
+    if (what !== "tasks") jobs.push(load(id, (who) => api.threads(who, "", limitRef.current), setThreads));
     if (what === "all" || what === "tasks") jobs.push(load(id, api.tasks, setTasks));
     try { await Promise.all(jobs); } catch (e) { toast(e.message); }
   }, []);
   const refreshTune = async () => { setTuning(true); try { await load(current.current, api.tuneUp, setTune); } catch (e) { toast(e.message); } setTuning(false); };
 
   useEffect(() => {
-    setReady(false); setMap(EMPTY_MAP); setTasks([]); setThreads([]); setTune(null); setSelected(null); setChat(newChat());
+    setReady(false); setMap(EMPTY_MAP); setTasks([]); setThreads([]); setTune(null); setSelected(null); setChat(newChat()); setChatLimit(CHATS);
     const id = user.id;
     Promise.all([refresh(), load(id, api.prefs, setPrefsState).catch((e) => toast(e.message))])
       .then(() => { if (current.current === id) setReady(true); });
@@ -204,7 +206,12 @@ function App({ session: began }) {
     try {
       const t = await api.messages(owner, id);
       if (current.current !== owner) return;
-      const visible = t.messages.filter((m) => m.content).map((m) => ({ id: nextId++, role: m.role === "user" ? "user" : "bot", text: m.content }));
+      const visible = [], note = (text) => visible.push({ id: nextId++, role: "notice", text });
+      t.messages.forEach((m, i) => {
+        if (m.content) visible.push({ id: nextId++, role: m.role === "user" ? "user" : "bot", text: m.content });
+        else if (m.left_out && !t.messages[i - 1]?.left_out) note(m.role === "user" ? "Something here wasn't saved because it looked private." : "This reply wasn't saved because it looked private.");
+        if (m.unread && !t.messages[i + 1]?.unread && visible.length) note(`You've had ${prefs.assistant_name} forget something since then, so it no longer reads what's above.`);
+      });
       if (t.clarification) visible.push({ id: nextId++, role: "bot", text: t.clarification.question, clarification: t.clarification });
       swap(() => setChat({ ...newChat(t.guest), threadId: id, saving: t.saving_enabled, messages: visible }), "talk");
       go("chat");
@@ -222,7 +229,7 @@ function App({ session: began }) {
     openAccount: (mode) => { setMenu(false); setAccountDialog(mode); },
     signUp: async (username, password) => {
       const account = await api.signUp(username, password, profiles);
-      setSession((s) => ({ ...s, account, guest: false })); setAccountDialog(null); toast("Account created. Everything here is saved to it.");
+      setSession((s) => ({ ...s, account, guest: false })); setAccountDialog(null); toast("Account created. Your memories, tasks and settings are saved to it.");
     },
     signIn: async (username, password) => { await api.signIn(username, password); freshPage("chat"); },
     signOut: async () => { try { await api.signOut(); forgetKey(); freshPage("home"); } catch (e) { toast(e.message); } },
@@ -236,6 +243,9 @@ function App({ session: began }) {
     dropKey: async () => { try { const now = await api.dropKey(); forgetKey(); setModels([]); setModel(now); toast("Your key has been removed"); } catch (e) { toast(e.message); } },
     leaveKey: (now) => { forgetKey(); setModels([]); setModel(now); },
     flipTheme: () => swap(() => setTheme(dark ? "light" : "dark"), "theme"),
+    canSaveChats: !!session.account || !session.guest,
+    saveChats: async (on) => { if (await setPrefs({ save_chats: on }, on ? "Your chats are being saved" : "Saved chats erased")) refresh("threads"); },
+    moreChats: threads.length >= chatLimit && (() => { limitRef.current = chatLimit + CHATS; setChatLimit(limitRef.current); refresh("threads"); }),
     setPrefs, setTheme, toggleSidebar, openThread, openPalette: () => { setMenu(false); setPalette(true); },
     /** The server ends the turn and says so. If it can't be asked, stop listening instead. */
     stop: async () => {

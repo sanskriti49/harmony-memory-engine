@@ -109,6 +109,8 @@ textarea { resize: vertical; display: block; }
 .count { margin-inline-start: auto; color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; }
 .side-scroll { flex: 1; overflow-y: auto; margin: 14px -6px 0; padding: 0 6px; scrollbar-width: thin; }
 .side-group + .side-group { margin-top: 18px; }
+.side-more { margin: 14px 12px 0; }
+.side-note { margin: 18px 12px 4px; font-size: 13px; color: var(--ink-2); } .side-note a { color: inherit; font-weight: 600; }
 .side-group h2 { padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .next-task { display: flex; align-items: center; gap: 10px; padding-inline-start: 12px; border-radius: 9px; }
 .next-task .tick { width: 20px; height: 20px; }
