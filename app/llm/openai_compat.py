@@ -286,13 +286,15 @@ class OpenAICompatibleProvider:
                         choice = data["choices"][0]
                         content = choice["message"].get("content")
                         calls = _parse_tool_calls(choice["message"].get("tool_calls")) if tools else []
-                        if not calls and (not isinstance(content, str) or not content.strip() or choice.get("finish_reason") in (
-                            "length", "content_filter", "tool_calls",
-                        )):
+                        # Half a reply is still worth reading. Half a JSON object is not.
+                        cut_short = choice.get("finish_reason") == "length" and not calls
+                        if not calls and (not isinstance(content, str) or not content.strip()
+                                          or choice.get("finish_reason") in ("content_filter", "tool_calls")
+                                          or cut_short and (json_mode or response_schema is not None)):
                             raise ValueError("missing or truncated completion")
                         if self.budget and self.budget.stop_reason:
                             raise LLMUnavailableError(self.budget.stop_reason)
-                        return ToolTurn(content if isinstance(content, str) else "", calls)
+                        return ToolTurn(content if isinstance(content, str) else "", calls, truncated=cut_short)
                     except LLMUnavailableError:
                         raise
                     except (ValueError, KeyError, TypeError, IndexError, AttributeError):

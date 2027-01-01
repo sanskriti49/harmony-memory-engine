@@ -127,6 +127,7 @@ class ToolTurn:
 
     text: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    truncated: bool = False  # the reply reached the length limit
 
 
 class LLMProvider(Protocol):

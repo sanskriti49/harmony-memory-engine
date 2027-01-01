@@ -70,12 +70,13 @@ function Message({ m, app, last, onPick }) {
     ${m.pending ? html`<p class="working" role="status"><span class="pulse"></span>${m.status || "Thinking"}…</p>` : html`<${Markdown} text=${asking ? m.text.split(" (1) ")[0] : m.text} />`}
     ${asking && html`<${Clarify} options=${m.clarification.options} onPick=${onPick} />`}
     ${m.failed && html`<${Button} kind="outline" onClick=${m.retry}>Try again<//>`}
+    ${m.truncated && last && html`<${Button} kind="outline" onClick=${() => app.send("Continue")}>Continue<//>`}
     <${Learned} learned=${m.learned} app=${app} />
     ${m.learned?.waiting?.length > 0 && html`<div class="ask"><h3>Shall I remember ${m.learned.waiting.length === 1 ? "this" : "these"}?</h3><${Waiting} items=${m.learned.waiting} app=${app} /></div>`}
     ${!m.pending && !m.failed && !m.clarification && html`<div class="msg-meta">
       ${used.length > 0 && html`<span class="used">${used.slice(0, 3).map((r) => html`<${Dot} key=${r.memory_id} kind=${r.kind} />`)} Used ${plural(used.length, "memory", "memories")}</span>`}
       ${tools.length > 0 && html`<span>${tools.join(", ").replace(/^./, (c) => c.toUpperCase())}</span>`}
-      <button type="button" class="text-btn" onClick=${copy}>${copied ? "Copied" : "Copy"}</button>
+      ${!m.stopped && html`<button type="button" class="text-btn" onClick=${copy}>${copied ? "Copied" : "Copy"}</button>`}
     </div>`}
   </div>`;
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import re
+import threading
 import time
 import uuid
 from contextlib import nullcontext
@@ -19,6 +20,7 @@ from app.agent.loop import run_agent
 from app.agent.tools import ToolContext
 from app.llm.base import LLMError, LLMInvalidOutputError, LLMProvider
 from app.llm.personal import acting_for
+from app.llm.stop import TurnStopped, stoppable, until_stopped
 from app.memory.engine import MemoryEngine, WriteReport
 from app.memory.forgetting import match_option_by_text, resolve
 from app.preferences import load_preferences
@@ -241,7 +243,10 @@ def extract_candidates(state: ThreadState, runtime: Runtime[TurnContext]) -> dic
         c.scratch["write"] = WriteReport(skipped_reason="already_processed")
         return {"route": "respond"}
     try:
-        batch = eng.propose(state["user_id"], state["thread_id"], [c.message_id], now=c.observed_at)
+        batch = until_stopped(lambda: eng.propose(state["user_id"], state["thread_id"], [c.message_id], now=c.observed_at))
+    except TurnStopped:
+        eng.repo.set_job_status(job_id, "cancelled", only_if=("running",))
+        return {"route": "respond"}
     except LLMError as exc:
         error = "invalid_model_output" if isinstance(exc, LLMInvalidOutputError) else "provider_unavailable"
         eng.repo.set_job_status(job_id, "failed", error=error, only_if=("running",))
@@ -371,13 +376,18 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
     tools = ToolContext(c.engine, state["user_id"], state["thread_id"], c.observed_at,
                         (c.observed_at + timedelta(minutes=c.utc_offset_min)).date(),
                         can_read=not c.guest and state["route"] != "respond_private",
-                        can_write=c.saving_enabled and not declined, disabled=frozenset(prefs.disabled_tools))
+                        can_write=c.saving_enabled and not declined, disabled=frozenset(prefs.disabled_tools),
+                        utc_offset_min=c.utc_offset_min)
     try:
         outcome = run_agent(c.llm, msgs, tools, model=c.response_model, emit=c.emit)
         reply = outcome.text
         c.scratch["agent_steps"] = outcome.steps
+        c.scratch["truncated"] = outcome.truncated
         used_ids += [mid for mid in tools.used_memory_ids if mid not in used_ids]
         c.scratch["memory_prompt_chars"] = len(block) + len(note)
+    except TurnStopped:
+        reply = None
+        c.scratch["stopped"] = True
     except LLMError:
         reply = "Sorry, I couldn't generate a reply just now. Please try again."
         c.scratch["degraded"] = True
@@ -388,7 +398,7 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
 
 def schedule_extraction(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
-    if c.scratch.get("thread_no_store") or c.scratch.get("forget", {}).get("declined"):
+    if c.scratch.get("stopped") or c.scratch.get("thread_no_store") or c.scratch.get("forget", {}).get("declined"):
         return {}
     rep = c.engine.schedule_extraction(state["user_id"], state["thread_id"], c.message_id, now=c.observed_at)
     if rep is not None:
@@ -403,7 +413,11 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     c = _ctx(runtime)
     eng = c.engine
     reply = c.scratch.get("reply")
-    if reply is not None and not c.replay and (not is_injection_source(c.text)):
+    stopped = bool(c.scratch.get("stopped"))
+    if stopped:
+        reply = "[stopped before replying]"
+    # An apology for a failed reply is shown but not kept, or the model would read it as part of the conversation.
+    if reply is not None and not c.scratch.get("degraded") and not c.replay and (not is_injection_source(c.text)):
         persist = c.scratch.get("reply_persist", reply)
         eng.record_message(state["user_id"], state["thread_id"], "assistant", persist, observed_at=c.observed_at)
     trace_id = str(uuid.uuid4())
@@ -419,10 +433,11 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
         "memory_prompt_chars": c.scratch.get("memory_prompt_chars", 0),
         "response_provider_ms": c.scratch.get("response_provider_ms", 0.0),
         "agent": c.scratch.get("agent_steps", []),
-        "usage": c.scratch.get("usage", {}),
+        "usage": {} if stopped else c.scratch.get("usage", {}),  # a stopped call may still be counting
         "message_id": c.message_id,
         "latency_ms": round((time.perf_counter() - c.scratch.get("t0", time.perf_counter())) * 1000, 1),
         "degraded": c.scratch.get("degraded", False),
+        "stopped": stopped,
     }
     eng.repo.save_trace(trace_id, state["user_id"], state["thread_id"], payload)
     c.scratch["trace_id"] = trace_id
@@ -513,6 +528,7 @@ class TurnResult:
     saving_enabled: bool = True
     history_retired: bool = False
     memory_ids: list[str] = field(default_factory=list)
+    truncated: bool = False
 
 
 def sqlite_checkpointer(path: str):
@@ -545,6 +561,20 @@ class Assistant:
         self.response_model = response_model
         self.checkpointer = checkpointer
         self.graph = build_graph(checkpointer)
+        self._turns: dict[tuple[str, str], threading.Event] = {}  # replies that can be stopped
+
+    def stop_turn(self, user_id: str, turn_id: str) -> bool:
+        """Stop a reply that is being written. False if there is no such turn, or it has finished."""
+        event = self._turns.get((user_id, turn_id))
+        if event is not None:
+            event.set()
+        return event is not None
+
+    def _drop_unanswered(self, user_id: str, thread_id: str, message_id: str) -> None:
+        """Take back a message that never got a reply, because it is about to be sent again."""
+        last = self.engine.repo.recent_messages(user_id, thread_id, limit=1)
+        if last and last[0]["message_id"] == message_id and last[0]["role"] == "user":
+            self.engine.repo.mark_message_no_store(user_id, message_id, redact=True)
 
     def new_thread(self, user_id: str) -> str:
         tid = f"t_{uuid.uuid4().hex[:12]}"
@@ -577,9 +607,22 @@ class Assistant:
         return {"question": say(lang, "this_one" if len(opts) == 1 and lang != EN else "which", options=listed), "options": opts}
 
     def run_turn(self, user_id: str, thread_id: Optional[str], text: str, *,
-                 observed_at: Optional[datetime] = None, replay: bool = False,
-                 message_id: Optional[str] = None, guest: bool = False, utc_offset_min: int = 0,
-                 emit: Optional[Callable[[dict[str, Any]], None]] = None) -> TurnResult:
+                 turn_id: Optional[str] = None, **options: Any) -> TurnResult:
+        """Answer one message. With a `turn_id`, `stop_turn` can end it early."""
+        if turn_id is None:
+            return self._run_turn(user_id, thread_id, text, **options)
+        event = self._turns[(user_id, turn_id)] = threading.Event()
+        try:
+            with stoppable(event):
+                return self._run_turn(user_id, thread_id, text, stop=event, **options)
+        finally:
+            self._turns.pop((user_id, turn_id), None)
+
+    def _run_turn(self, user_id: str, thread_id: Optional[str], text: str, *,
+                  observed_at: Optional[datetime] = None, replay: bool = False,
+                  message_id: Optional[str] = None, guest: bool = False, utc_offset_min: int = 0,
+                  emit: Optional[Callable[[dict[str, Any]], None]] = None,
+                  stop: Optional[threading.Event] = None, replaces: Optional[str] = None) -> TurnResult:
         t0 = time.perf_counter()
         if thread_id is None:
             thread_id = self.new_thread(user_id)
@@ -595,11 +638,18 @@ class Assistant:
                 repo.set_thread_guest(user_id, thread_id)
                 self.checkpointer.delete_thread(thread_id)
                 history_retired = True
+            if stop is not None and stop.is_set():  # stopped while an earlier turn was finishing
+                return TurnResult(thread_id, None, "stopped", guest=guest, saving_enabled=not (guest or no_store),
+                                  history_retired=history_retired)
+            if replaces:
+                self._drop_unanswered(user_id, thread_id, replaces)
             msg = self.engine.record_message(user_id, thread_id, "user", text,
                                              observed_at, message_id=message_id)
             if msg["existing"] or msg["redacted"]:
                 return TurnResult(thread_id, None, "duplicate", message_id=msg["message_id"], guest=guest,
                                   saving_enabled=not (guest or no_store), history_retired=history_retired)
+            if emit is not None:
+                emit({"type": "started", "thread_id": thread_id, "message_id": msg["message_id"]})
             if not guest and not is_injection_source(text):
                 intent = classify(text)
                 if intent.intent == "thread_no_store" or intent.also_thread_no_store:
@@ -629,14 +679,15 @@ class Assistant:
                 return TurnResult(thread_id, pres["question"], "clarification_needed",
                                   clarification=pres, message_id=msg["message_id"], guest=guest,
                                   saving_enabled=not (guest or no_store), history_retired=history_retired)
-            status = "degraded" if ctx.scratch.get("degraded") else "ok"
+            status = "stopped" if ctx.scratch.get("stopped") else "degraded" if ctx.scratch.get("degraded") else "ok"
             if ctx.scratch.get("forget", {}).get("all"):
                 self.forget_thread_state(user_id)
             return TurnResult(thread_id, ctx.scratch.get("reply"), status,
                               trace_id=ctx.scratch.get("trace_id"), message_id=msg["message_id"], guest=guest,
                               saving_enabled=not (guest or no_store),
                               history_retired=history_retired or bool(ctx.scratch.get("history_retired")),
-                              memory_ids=list(out.get("last_memory_ids") or []))
+                              memory_ids=list(out.get("last_memory_ids") or []),
+                              truncated=bool(ctx.scratch.get("truncated")))
 
     def forget_thread_state(self, user_id: str) -> None:
         """Drop checkpointed thread state (ids only) for all of a user's threads."""

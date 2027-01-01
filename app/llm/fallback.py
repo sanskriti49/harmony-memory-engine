@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from typing import Any, Callable
 
-from app.llm.base import LLMError
+from app.llm.base import LLMError, LLMInvalidOutputError
 from app.llm.local import LocalBrain
 
 log = logging.getLogger("harmony.llm")
 
 PAUSE_S = 60
+_THIS_REQUEST = re.compile(r"\bhttp_(?:400|413|422)\b")
+
+
+def _is_outage(exc: LLMError) -> bool:
+    """One message the model couldn't handle says nothing about the next person's."""
+    return not isinstance(exc, LLMInvalidOutputError) and not _THIS_REQUEST.search(str(exc))
 
 
 class FallbackLLM:
@@ -32,6 +39,9 @@ class FallbackLLM:
             try:
                 return call(self.primary)
             except LLMError as exc:
+                if not _is_outage(exc):
+                    log.warning("The connected model couldn't answer one request (%s). Using the built-in engine for it.", type(exc).__name__)
+                    return call(self.spare)
                 log.warning("The connected model failed (%s). Using the built-in engine for %s seconds.", type(exc).__name__, PAUSE_S)
                 with self._lock:
                     self._paused_until = time.monotonic() + PAUSE_S

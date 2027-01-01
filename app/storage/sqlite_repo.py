@@ -13,7 +13,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 from app.memory.contracts import (
     MemoryCandidate,
@@ -1321,6 +1321,7 @@ class SQLiteMemoryRepository:
         user_id: str,
         memory_ids: list[str],
         requested_at: datetime,
+        keep_chats: bool = False,
     ) -> list[str]:
         """Forget specific memories in one transaction. Returns ids actually deleted.
 
@@ -1328,12 +1329,15 @@ class SQLiteMemoryRepository:
         key tombstone, suppresses every provenance message so pending or replayed
         extraction cannot re-create it, and redacts those messages in the thread
         transcript so the content is not re-read by later turns.
+
+        With `keep_chats`, chat text stays readable. What the memory came from is still
+        suppressed, so it can't be learned from there again.
         """
         with self.transaction() as conn:
             deleted = self._forget_memories_tx(conn, user_id, memory_ids, requested_at)
-            if deleted:
+            if deleted and not keep_chats:
                 self._retire_history_tx(conn, user_id, requested_at, bulk=False)
-        if deleted:
+        if deleted and not keep_chats:
             self._drop_transcript(user_id, before=requested_at)
         return deleted
 
@@ -1388,12 +1392,15 @@ class SQLiteMemoryRepository:
             )
             return job_id if cur.rowcount == 1 else None
 
-    def next_pending_job_id(self) -> Optional[str]:
+    def next_pending_job(self, skip_users: Iterable[str] = ()) -> Optional[tuple[str, str]]:
+        """The oldest waiting job and whose it is, leaving out people who already have one running."""
+        skip = tuple(skip_users)
+        others = f" AND user_id NOT IN ({','.join('?' * len(skip))})" if skip else ""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT job_id FROM extraction_jobs WHERE status = 'pending' ORDER BY created_at, job_id LIMIT 1"
+                f"SELECT job_id, user_id FROM extraction_jobs WHERE status = 'pending'{others} ORDER BY created_at, job_id LIMIT 1", skip
             ).fetchone()
-        return row["job_id"] if row else None
+        return (row["job_id"], row["user_id"]) if row else None
 
     def set_job_status(
         self, job_id: str, status: str, error: Optional[str] = None, only_if: Optional[tuple[str, ...]] = None,

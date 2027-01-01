@@ -85,6 +85,13 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     guest: bool = False
     utc_offset_min: int = Field(default=0, ge=-840, le=840)
+    turn_id: Optional[str] = Field(default=None, min_length=1, max_length=64)  # chosen by the client, for /chat/stop
+    replaces: Optional[str] = Field(default=None, max_length=200)  # the message whose reply failed, when trying again
+
+
+class StopIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    turn_id: str = Field(min_length=1, max_length=64)
 
 
 class ChatOut(BaseModel):
@@ -98,6 +105,7 @@ class ChatOut(BaseModel):
     saving_enabled: bool = True
     history_retired: bool = False
     memory_ids: list[str] = []
+    truncated: bool = False
 
 
 class ThreadIn(BaseModel):
@@ -157,7 +165,7 @@ def chat(body: ChatIn, svc: Services = Depends(services)) -> ChatOut:
         if body.thread_id is not None and svc.repo.thread_owner(body.thread_id) != body.user_id:
             raise MemoryNotFoundError("thread not found")
         r = svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest,
-                                   utc_offset_min=body.utc_offset_min)
+                                   utc_offset_min=body.utc_offset_min, turn_id=body.turn_id, replaces=body.replaces)
     except MemoryNotFoundError:
         raise HTTPException(404, "thread not found")
     return _chat_out(r)
@@ -167,22 +175,29 @@ def _chat_out(r: Any) -> ChatOut:
     return ChatOut(thread_id=r.thread_id, reply=r.reply, status=r.status, trace_id=r.trace_id,
                    clarification=r.clarification, message_id=r.message_id,
                    guest=r.guest, saving_enabled=r.saving_enabled, history_retired=r.history_retired,
-                   memory_ids=r.memory_ids)
+                   memory_ids=r.memory_ids, truncated=r.truncated)
 
 
 @router.post("/chat/stream")
 def chat_stream(body: ChatIn, svc: Services = Depends(services)) -> StreamingResponse:
-    """The same turn as /chat, as server-sent events: step, recalled, tool, reply, learned, done."""
+    """The same turn as /chat, as server-sent events: started, step, recalled, tool, reply, learned, done."""
     if body.thread_id is not None and svc.repo.thread_owner(body.thread_id) != body.user_id:
         raise HTTPException(404, "thread not found")
 
     def run(emit):
         return svc.assistant.run_turn(body.user_id, body.thread_id, body.message, guest=body.guest,
-                                      utc_offset_min=body.utc_offset_min, emit=emit)
+                                      utc_offset_min=body.utc_offset_min, emit=emit,
+                                      turn_id=body.turn_id, replaces=body.replaces)
 
     return StreamingResponse(stream_turn(svc, run, body.user_id, lambda r: _chat_out(r).model_dump()),
                              media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.post("/chat/stop")
+def stop_reply(body: StopIn, svc: Services = Depends(services)) -> dict:
+    """Stop waiting for a reply. The turn then ends with status "stopped" and nothing is learned from it."""
+    return {"stopped": svc.assistant.stop_turn(body.user_id, body.turn_id)}
 
 
 @router.get("/threads/{thread_id}/clarification")
@@ -202,8 +217,9 @@ def list_memories(user_id: str, svc: Services = Depends(services)) -> list[Memor
 
 
 @router.delete("/users/{user_id}/memories/{memory_id}")
-def delete_memory(user_id: str, memory_id: str, svc: Services = Depends(services)) -> dict:
-    deleted = svc.engine.delete_memories(user_id, [memory_id])
+def delete_memory(user_id: str, memory_id: str, keep_chats: bool = False, svc: Services = Depends(services)) -> dict:
+    """Forget one memory and clear earlier chat text, or with keep_chats=true (Undo) leave the chats readable."""
+    deleted = svc.engine.delete_memories(user_id, [memory_id], keep_chats=keep_chats)
     if not deleted:
         raise HTTPException(404, "memory not found")
     return {"deleted": deleted}
