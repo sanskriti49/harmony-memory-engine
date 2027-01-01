@@ -115,11 +115,18 @@ _TIME = re.compile(
 
 @dataclass(frozen=True)
 class FoundTime:
-    label: str  # how to write it in a task's title
+    label: str
+    clock: str  # "17:00"
     day: date
     start: int
     end: int
-    relative: bool = False  # "in 2 hours" means nothing later on, so it's rewritten as a clock time
+    hour: Optional[int] = None  # said without am or pm, as in "at 5"
+    lead: str = ""
+    sure: bool = True  # "3:16" may be a verse
+
+
+def _usual_hour(hour: int) -> int:
+    return hour if 7 <= hour <= 11 else hour % 12 + 12
 
 
 def find_time(text: str, now: datetime) -> Optional[FoundTime]:
@@ -128,7 +135,8 @@ def find_time(text: str, now: datetime) -> Optional[FoundTime]:
         if m["half"] or m["count"]:
             n = 30 if m["half"] else int(m["count"]) if m["count"].isdigit() else _WORD_NUMBERS[m["count"].lower()]
             moment = now + timedelta(minutes=n if m["half"] or m["unit"].lower().startswith("m") else n * 60)
-            return FoundTime(f"at {moment:%H:%M}", moment.date(), m.start(), m.end(), relative=True)
+            moment += timedelta(seconds=-moment.second % 60)  # up to the next whole minute, so it's never early
+            return FoundTime(f"at {moment:%H:%M}", f"{moment:%H:%M}", moment.date(), m.start(), m.end())
         if m["word"]:
             hour, minute = (0 if m["word"].lower() == "midnight" else 12), 0
         elif m["hour"]:
@@ -137,18 +145,27 @@ def find_time(text: str, now: datetime) -> Optional[FoundTime]:
             hour, minute = int(m["hour"]) % 12 + (12 if m["half_day"].lower().startswith("p") else 0), int(m["minute"] or 0)
         elif m["hour24"]:
             hour, minute = int(m["hour24"]), int(m["minute24"])
-        else:  # "at 5" could be either, so it has passed only once the later one has
-            hour, minute = int(m["bare"]) % 12 + 12, 0
+        else:  # "at 5" means the afternoon and "at 9" the morning, unless that has passed and the evening hasn't
+            hour, minute = _usual_hour(int(m["bare"])), 0
+            if hour <= now.hour < hour % 12 + 12:
+                hour = hour % 12 + 12
         passed = (hour, minute) <= (now.hour, now.minute)
         label = m[0].strip()
-        return FoundTime(label if m["lead"] or m["bare"] else f"at {label}", now.date() + timedelta(days=passed), m.start(), m.end())
+        return FoundTime(label if m["lead"] or m["bare"] else f"at {label}", f"{hour:02}:{minute:02}", now.date() + timedelta(days=passed),
+                         m.start(), m.end(), int(m["bare"]) if m["bare"] else None, (m["lead"] or "").strip().lower(),
+                         bool(m["lead"] or not m["hour24"] or len(m["hour24"]) == 2))
     return None
 
 
-_REPEAT = re.compile(rf"\b(?:every\s+(?P<other>(?:other|second)\s+)?(?:(?P<weekday>{'|'.join(_WEEKDAYS)})s?|(?P<unit>day|weekday|week|month))"
+# A part of the day is read only beside a day or "this", "in the": "tomorrow evening", never "evening dress".
+_PARTS = {"morning": "09:00", "afternoon": "15:00", "evening": "19:00", "night": "20:00"}
+_PART = re.compile(rf"\b(?:(?P<tonight>tonight)|(?:(?P<this>this|in\s+the)\s+|(?<=today )|(?<=tomorrow )|(?<=day ))(?P<part>{'|'.join(_PARTS)}))\b", re.I)
+
+
+_REPEAT = re.compile(rf"\b(?:every\s+(?P<other>(?:other|second)\s+)?(?:(?P<weekday>{'|'.join(_WEEKDAYS)})s?|(?P<unit>day|weekday|week|month|morning|afternoon|evening|night))"
                      rf"|(?P<fortnight>every\s+(?:2|two)\s+weeks|every\s+fortnight|fortnightly)|(?P<word>daily|weekly|monthly))\b", re.I)
 REPEATS = ("daily", "weekdays", "weekly", "fortnightly", "monthly")
-OTHER_REPEAT = re.compile(r"\b(?:every\s+(?:\d+|other|second|third|few|two|three|four|five|six|year|hour|morning|evening|night|weekend)\b|yearly\b|annually\b|hourly\b)", re.I)
+OTHER_REPEAT = re.compile(r"\b(?:every\s+(?:\d+|other|second|third|few|two|three|four|five|six|year|hour|weekend)\b|yearly\b|annually\b|hourly\b)", re.I)
 
 
 @dataclass(frozen=True)
@@ -157,11 +174,12 @@ class FoundRepeat:
     first: date
     start: int
     end: int
+    part: str = ""  # "every evening"
 
 
 def find_repeat(text: str, today: date) -> Optional[FoundRepeat]:
     """'every Monday', 'every weekday', 'monthly'... with the first day it falls on."""
-    m = next((m for m in _REPEAT.finditer(text) if not m["other"] or m["weekday"] or m["unit"].lower() == "week"), None)
+    m = next((m for m in _REPEAT.finditer(text) if not m["other"] or m["weekday"] or (m["unit"] or "").lower() == "week"), None)
     if m is None:
         return None
     if m["weekday"]:
@@ -169,7 +187,10 @@ def find_repeat(text: str, today: date) -> Optional[FoundRepeat]:
         return FoundRepeat("fortnightly" if m["other"] else "weekly", first, m.start(), m.end())
     if m["fortnight"] or m["other"]:
         return FoundRepeat("fortnightly", today, m.start(), m.end())
-    repeats = {"day": "daily", "weekday": "weekdays", "week": "weekly", "month": "monthly"}.get((m["unit"] or "").lower()) or m["word"].lower()
+    unit = (m["unit"] or "").lower()
+    if unit in _PARTS:
+        return FoundRepeat("daily", today, m.start(), m.end(), unit)
+    repeats = {"day": "daily", "weekday": "weekdays", "week": "weekly", "month": "monthly"}.get(unit) or m["word"].lower()
     first = today + timedelta(days=max(0, 7 - today.weekday())) if repeats == "weekdays" and today.weekday() > 4 else today
     return FoundRepeat(repeats, first, m.start(), m.end())
 
@@ -184,15 +205,86 @@ def next_due(repeats: str, start: date, due: date, today: date) -> date:
             return day
 
 
-def read_task(text: str, today: date) -> tuple[str, Optional[date], Optional[str]]:
-    """Split 'Water the plants every Monday' into title, first due date and repeat."""
-    title, repeat = text.strip(), find_repeat(text, today)
-    if repeat:
-        title = strip_date(text, repeat)
-    found = find_date(title, today)
-    if found and found.start > 0 and found.end == len(title.rstrip(" .!")):
-        return strip_date(title, found), found.day, repeat.repeats if repeat else None
-    return (title, repeat.first, repeat.repeats) if repeat else (title, None, None)
+def read_when(words: str, now: datetime, first: Optional[date] = None) -> tuple[Optional[date], Optional[str]]:
+    """The day and clock time in words that only say when: 'tomorrow evening', 'Friday at 5' or '2027-01-04T17:00'.
+
+    `first` is the first day a repeating task falls on, used when no day is named.
+    """
+    words = re.sub(r"(?<=\d)T(?=\d)", " ", words)
+    words = re.sub(r"(\d\d:\d\d):\d\d(?:\.\d+)?", r"\1", words)
+    today, part = now.date(), _PART.search(words)
+    found, time = find_date(words, today), find_time(words, now)
+    day = found.day if found else first
+    word = ("night" if part["tonight"] else part["part"].lower()) if part else ""
+    if time:
+        clock = time.clock
+        if time.hour and word:
+            clock = f"{time.hour % 12 + (0 if word == 'morning' else 12):02}:00"
+        elif time.hour and (first or (day and day != today)):
+            clock = f"{_usual_hour(time.hour):02}:00"
+        elif day is None and not word:
+            day = time.day
+    elif word:
+        clock = _PARTS[word]
+        if part["tonight"] and now.hour >= 20:
+            clock = f"{min(now.hour + 1, 23)}:00"
+    else:
+        return day, None
+    if day is None:
+        day = today + timedelta(days=clock <= f"{now:%H:%M}" and (part["this"] or "").lower().startswith("in"))
+    return day, clock
+
+
+def take_time(title: str, now: datetime) -> tuple[str, str]:
+    """Move a clock time out of a title. 'by 5pm' also stays in it, as it says more than the time."""
+    time = find_time(title, now)
+    if time is None or not time.sure:
+        return title, ""
+    at_end = not title[time.end:].strip(" .!")
+    drop = time.lead in ("", "at") and (at_end or time.lead == "at" or title[time.start:time.start + 2].lower() == "in")
+    return (strip_date(title, time) or title) if drop else title, time.label
+
+
+def split_when(text: str, now: datetime) -> tuple[str, str]:
+    """Take the words that say when off the end: 'Call Ana tomorrow at 5pm' gives 'Call Ana' and 'tomorrow at 5pm'."""
+    rest, words, kept = text.strip(" .!"), "", ""
+    while True:
+        ends = [m for pattern in (_PATTERN, _TIME, _PART) for m in pattern.finditer(rest) if m.end() == len(rest) and m.start() > 0]
+        m = min((m for m in ends if (m.re is _PATTERN and _resolve(m, now.date())) or m.re is _PART
+                 or (m.re is _TIME and (time := find_time(m[0], now)) and time.sure)), key=lambda m: m.start(), default=None)
+        if m is None:
+            return f"{rest} {kept}".strip(), words
+        if m.re is _TIME and (m["lead"] or "").strip().lower() not in ("", "at"):
+            kept = m[0]
+        words, rest = f"{m[0]} {words}".strip(), rest[:m.start()].rstrip(" ,.;:-")
+
+
+@dataclass(frozen=True)
+class TaskWords:
+    title: str
+    day: Optional[date] = None
+    time: Optional[str] = None
+    repeats: Optional[str] = None
+
+
+def read_task(text: str, now: datetime) -> TaskWords:
+    """Split 'Water the plants every Monday at 8am' into a title, first day, time and repeat."""
+    repeat = find_repeat(text, now.date())
+    title, words = split_when(strip_date(text, repeat), now)
+    if repeat and repeat.part:
+        words = f"{words} in the {repeat.part}"
+    day, time = read_when(words, now, repeat.first if repeat else None)
+    if time is None:
+        shorter, label = take_time(title, now)
+        if label:
+            title = shorter
+            day, time = read_when(f"{words} {label}", now, repeat.first if repeat else None)
+    return TaskWords(title, first_day(day, time, repeat.repeats, now) if repeat and day else day, time, repeat.repeats if repeat else None)
+
+
+def first_day(day: date, time: Optional[str], repeats: str, now: datetime) -> date:
+    """'Every day at 8am', said in the afternoon, starts tomorrow."""
+    return next_due(repeats, day, day, day) if time and day == now.date() and time <= f"{now:%H:%M}" else day
 
 
 def strip_date(text: str, found: Optional[FoundDate | FoundRepeat | FoundTime]) -> str:

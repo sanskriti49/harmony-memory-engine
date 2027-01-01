@@ -373,6 +373,11 @@ input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset
 .dialog-body { display: grid; gap: 18px; padding: 20px 24px 24px; }
 .dialog-body > header { display: flex; justify-content: space-between; align-items: center; margin-inline-end: -8px; } .dialog-body > header h2 { font-size: 23px; font-stretch: 108%; } 
 .dialog .form + .form { margin-top: 10px; }
+.due-now { view-transition-name: due-now; position: fixed; inset: 18px 18px auto auto; z-index: 29; display: grid; gap: 10px; width: min(340px, calc(100vw - 36px)); }
+.due-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 8px; align-items: start; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg); box-shadow: 0 8px 28px rgb(0 0 0 / .16); animation: arrive .25s ease-out; }
+.due-card .row { grid-column: 1 / -1; } .due-what { display: grid; line-height: 1.35; overflow-wrap: anywhere; } .due-what small { color: var(--ink-2); font-size: 14px; }
+::view-transition-group(due-now) { z-index: 4; } /* above the page while it changes */
+.page > .hint-box { margin-bottom: 20px; }
 .toasts { position: fixed; inset: auto 0 24px; display: grid; justify-items: center; pointer-events: none; z-index: 30; }
 .toasts.is-top { inset: 18px 0 auto; }
 .toast { max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 12px; background: var(--ink); color: var(--invert); font-weight: 560; font-size: 15px; animation: arrive .25s ease-out; }

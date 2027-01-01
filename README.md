@@ -46,7 +46,8 @@ Try this:
 | **Chat** | Replies appear as they are written, and **Stop** keeps what is there so far. The ring lights up the memories behind each reply. Its colour key shows what is known of each kind, and a card asks for one thing still missing. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. **Delete all** clears every memory and keeps your tasks and settings. |
 | **Languages** | Chat in any language your model knows. "Remember", "forget", "don't save this" and the privacy rules work in English, Hindi, Hinglish and Spanish. Memories are saved in English. |
-| **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday", "pay rent every 2 weeks") or have a time ("in 2 hours"), beside the dated memories coming up. |
+| **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday", "pay rent every 2 weeks") or have a time ("tomorrow at 5pm", "in 2 hours"), beside the dated memories coming up. |
+| **Reminders** | A card with **Done** and **In 10 minutes** when something is due, and a notification on any device where you turn them on, even with the page closed. Tasks without a time are mentioned at 9:00 on the day, or whenever you choose. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
 | **Home page** | Scroll to see how it works. The ring in the logo grows and shows each step. Click the logo to come back to it. |
 | **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. The button beside the logo switches between light and dark. |
@@ -70,6 +71,10 @@ docker run -p 8000:8000 harmony
 Demo limits (messages a minute per visitor, visitors at once) are at the top of `app/api/demo.py`, and `DEMO_CHATS_PER_DAY` caps the total. With a key, visitors' messages are sent to that provider, and the welcome screen says so.
 
 Visitors can also paste their own API key to try other models. It answers only that visitor, does not count towards the daily cap, and is held in the server's memory without being written to disk or logs. The page keeps a copy in the visitor's browser, so it reconnects after the server sleeps.
+
+### Reminders while the server sleeps
+
+Harmony has to be running to send a notification. A free Render service sleeps after 15 minutes without a visitor, and a reminder that falls due then arrives when someone next opens the site, if that is within a day. For reminders on time, either use a plan that doesn't sleep, or have a free uptime checker open `https://YOUR-SITE/health` every 10 minutes. That page doesn't touch the database, so the database can still sleep.
 
 ### Accounts
 
@@ -106,6 +111,7 @@ Everything in **Settings** is saved per profile:
 - **Assistant:** its name, tone, reply length and standing instructions. Tone, length and instructions need a connected language model.
 - **Abilities:** switch any of the agent's tools off.
 - **Learning:** save automatically, ask first, or only when told to, and choose which kinds of memory it may pick up.
+- **Reminders:** notifications on this device, and when to mention tasks that have no time. On an iPhone or iPad, add Harmony to the Home Screen first. Notifications need HTTPS or this computer's own address (`127.0.0.1`).
 - **Shortcuts:** save prompts you use often, with `{blanks}` to fill in. Type `/` in a chat to use one.
 - **Appearance and Sidebar:** theme, accent colour, text size and spacing, which pages show, in what order, and which one opens first.
 
@@ -155,7 +161,9 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `GET /users/{user_id}/memory-map`, `GET /users/{user_id}/recall?q=` — related memories, and a preview of what a message would recall and why
 - `GET` and `POST /users/{user_id}/passport` — export and import
 - `POST /users/{user_id}/tune-up`, `…/apply`, `…/{suggestion_id}/dismiss` — review memories and apply approved fixes
-- `GET`, `POST`, `PATCH`, `DELETE /users/{user_id}/tasks` — tasks
+- `GET`, `POST`, `PATCH`, `DELETE /users/{user_id}/tasks` — tasks. Add `?zone=Europe/Lisbon` to the list to see when each reminder is due
+- `POST /users/{user_id}/tasks/{task_id}/reminded` — close a reminder, or hear it again with `again_in_min`
+- `GET`, `PUT`, `DELETE /users/{user_id}/devices`, `POST …/devices/test` — browsers that get notifications (Web Push)
 - `GET` and `POST /settings/model`, `POST /settings/model/options` — see, change and list language models
 - `POST` and `DELETE /settings/model/key` — connect a model from an API key alone, or stop using it
 - `GET /threads/{id}/clarification` — fetch active disambiguation options (`1..n`, `all`, `none`)
@@ -178,7 +186,8 @@ To run the tests on Postgres as well, set `TEST_DATABASE_URL` to the address of 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **580 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **658 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
+- **Notifications** pass through the service run by the browser's maker (Google, Mozilla, Apple or Microsoft). Each one is encrypted so that only the browser can read it, but the service can see when one is sent. Times follow the time zone of the device used last.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. **Save my chats** (off by default, and not offered to guests) writes chats to the database as plain text, like memories. Private chats are never written, nor are messages recognised as being about health, money, religion, children or credentials, or the replies to them. That recognition is a best effort. Forgetting a memory erases the chats it was learned in and saved messages that mention it. Other saved chats stay readable, but the model no longer reads anything said before then. Turning the setting off erases every saved chat. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

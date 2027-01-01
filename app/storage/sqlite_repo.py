@@ -11,7 +11,7 @@ import threading
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional
 
@@ -55,6 +55,7 @@ class WriteRejectedError(RepositoryError):
 
 
 _UNSET: Any = object()
+MAX_DEVICES = 10  # per profile
 
 REDACTED_PLACEHOLDER = "[removed at user request]"
 VOLATILE_PLACEHOLDER = "[conversation text is temporary]"  # the text, if any, is only in process memory
@@ -125,9 +126,27 @@ _EXTRA_SCHEMA = [
         created_at TEXT NOT NULL,
         completed_at TEXT,
         repeats TEXT,
-        repeats_from TEXT
+        repeats_from TEXT,
+        due_time TEXT,
+        settled_until TEXT,
+        snoozed_until TEXT
     )""",
     "CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, status)",
+    """CREATE TABLE IF NOT EXISTS push_devices (
+        user_id TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        zone TEXT NOT NULL,
+        site TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, endpoint)
+    )""",
+    """CREATE TABLE IF NOT EXISTS server_secrets (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS user_preferences (
         user_id TEXT PRIMARY KEY,
         payload_json TEXT NOT NULL
@@ -206,6 +225,7 @@ class SQLiteMemoryRepository:
         self.db_path = Path(db_path)
         self._transcript: OrderedDict[str, tuple[str, str, datetime, str]] = OrderedDict()
         self._transcript_lock = threading.Lock()
+        self.reminders_changed: Callable[[], None] = lambda: None  # told when a reminder may now be due sooner
         self._thread_labels: dict[str, dict[str, Any]] = {}  # names and pins of chats that aren't saved
         if str(self.db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,6 +345,9 @@ class SQLiteMemoryRepository:
             if "repeats" not in {r["name"] for r in conn.execute("PRAGMA table_info(tasks);")}:
                 conn.execute("ALTER TABLE tasks ADD COLUMN repeats TEXT")
                 conn.execute("ALTER TABLE tasks ADD COLUMN repeats_from TEXT")
+            if "due_time" not in {r["name"] for r in conn.execute("PRAGMA table_info(tasks);")}:
+                for column in ("due_time", "settled_until", "snoozed_until"):
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
             jcols = {r["name"] for r in conn.execute("PRAGMA table_info(extraction_jobs);")}
             if "result_json" not in jcols:
                 conn.execute("ALTER TABLE extraction_jobs ADD COLUMN result_json TEXT")
@@ -1428,6 +1451,7 @@ class SQLiteMemoryRepository:
             count = cur.rowcount
             conn.execute("DELETE FROM tasks WHERE user_id = ? AND created_at <= ?", (user_id, _to_iso_us(requested_at)))
             conn.execute("DELETE FROM dismissed_suggestions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM push_devices WHERE user_id = ?", (user_id,))
         self._drop_transcript(user_id, before=requested_at)
         return count
 
@@ -1747,19 +1771,23 @@ class SQLiteMemoryRepository:
                              (user_id, json.dumps(values)))
             else:
                 conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
+        self.reminders_changed()
 
     # --- tasks ---------------------------------------------------------------
 
-    def add_task(self, user_id: str, title: str, *, due_on: Optional[str] = None,
+    def add_task(self, user_id: str, title: str, *, due_on: Optional[str] = None, due_time: Optional[str] = None,
                  source_thread_id: Optional[str] = None, repeats: Optional[str] = None) -> dict[str, Any]:
         self._require_task_title(title)
-        task_id = str(uuid.uuid4())
+        task_id, now = str(uuid.uuid4()), _utc_now()
         with self.transaction() as conn:
+            # Reminders count from a minute ago, so "in a minute" isn't missed when the reply was slow.
             conn.execute(
-                """INSERT INTO tasks (task_id, user_id, title, due_on, source_thread_id, created_at, repeats, repeats_from)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (task_id, user_id, title, due_on, source_thread_id, _to_iso_us(_utc_now()), repeats, due_on),
+                """INSERT INTO tasks (task_id, user_id, title, due_on, source_thread_id, created_at, repeats, repeats_from, due_time, settled_until)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (task_id, user_id, title, due_on, source_thread_id, _to_iso_us(now), repeats, due_on, due_time,
+                 _to_iso_us(now - timedelta(minutes=1))),
             )
+        self.reminders_changed()
         return self.get_task(user_id, task_id)
 
     @staticmethod
@@ -1783,30 +1811,113 @@ class SQLiteMemoryRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def update_task(self, user_id: str, task_id: str, *, title: Any = _UNSET, due_on: Any = _UNSET,
+    def update_task(self, user_id: str, task_id: str, *, title: Any = _UNSET, due_on: Any = _UNSET, due_time: Any = _UNSET,
                     status: Any = _UNSET, repeats: Any = _UNSET, advance: bool = False) -> dict[str, Any]:
         """Change a task. `advance` moves a repeating task along without changing the date it repeats from."""
         current = self.get_task(user_id, task_id)
-        changes = {k: v for k, v in (("title", title), ("due_on", due_on), ("status", status), ("repeats", repeats)) if v is not _UNSET}
+        changes = {k: v for k, v in (("title", title), ("due_on", due_on), ("due_time", due_time), ("status", status), ("repeats", repeats)) if v is not _UNSET}
         if "title" in changes:
             self._require_task_title(changes["title"])
         new = current | changes
         if "due_on" in changes and not advance:
             new["repeats_from"] = changes["due_on"]
+        if not new["due_on"]:
+            new["due_time"] = None
+        if changes.keys() & {"due_on", "due_time", "status"}:
+            new["snoozed_until"] = None
+            if not advance:  # a date that has already passed when it's chosen isn't news
+                new["settled_until"] = _to_iso_us(_utc_now())
         if new["status"] != current["status"]:
             new["completed_at"] = _to_iso_us(_utc_now()) if new["status"] == "done" else None
         with self.transaction() as conn:
             conn.execute(
-                """UPDATE tasks SET title = ?, due_on = ?, status = ?, completed_at = ?, repeats = ?, repeats_from = ?
-                   WHERE user_id = ? AND task_id = ?""",
+                """UPDATE tasks SET title = ?, due_on = ?, status = ?, completed_at = ?, repeats = ?, repeats_from = ?,
+                   due_time = ?, settled_until = ?, snoozed_until = ? WHERE user_id = ? AND task_id = ?""",
                 (new["title"], new["due_on"], new["status"], new["completed_at"], new["repeats"], new["repeats_from"],
-                 user_id, task_id),
+                 new["due_time"], new["settled_until"], new["snoozed_until"], user_id, task_id),
             )
+        self.reminders_changed()
         return self.get_task(user_id, task_id)
 
     def delete_task(self, user_id: str, task_id: str) -> bool:
         with self.transaction() as conn:
             return conn.execute("DELETE FROM tasks WHERE user_id = ? AND task_id = ?", (user_id, task_id)).rowcount > 0
+
+    # --- reminders -----------------------------------------------------------
+
+    def server_secret(self, name: str, make: Callable[[], str]) -> str:
+        """A value this server makes once and keeps, even if two copies of it start together."""
+        with self.transaction() as conn:
+            row = conn.execute("SELECT value FROM server_secrets WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                value = make()
+                conn.execute("INSERT INTO server_secrets (name, value) VALUES (?, ?)", (name, value))
+        return row["value"] if row else value
+
+    def devices(self, user_id: str) -> list[dict[str, Any]]:
+        """The browsers that get this person's notifications, the one used last first."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM push_devices WHERE user_id = ? ORDER BY seen_at DESC", (user_id,)).fetchall()]
+
+    def save_device(self, user_id: str, endpoint: str, *, p256dh: str, auth: str, zone: str, site: str, workspace: str = "") -> None:
+        now = _to_iso_us(_utc_now())
+        with self.transaction() as conn:
+            if workspace:  # whoever used this browser before has signed out, so their reminders stop here
+                conn.execute("DELETE FROM push_devices WHERE endpoint = ? AND user_id NOT LIKE ?", (endpoint, f"{workspace}%"))
+            conn.execute("""INSERT INTO push_devices (user_id, endpoint, p256dh, auth, zone, site, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(user_id, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+                                zone = excluded.zone, site = excluded.site, seen_at = excluded.seen_at""",
+                         (user_id, endpoint, p256dh, auth, zone, site, now, now))
+            conn.execute("""DELETE FROM push_devices WHERE user_id = ? AND endpoint NOT IN
+                            (SELECT endpoint FROM push_devices WHERE user_id = ? ORDER BY seen_at DESC LIMIT ?)""", (user_id, user_id, MAX_DEVICES))
+        self.reminders_changed()
+
+    def forget_device(self, user_id: str, endpoint: str) -> bool:
+        with self.transaction() as conn:
+            return conn.execute("DELETE FROM push_devices WHERE user_id = ? AND endpoint = ?", (user_id, endpoint)).rowcount > 0
+
+    def people_to_remind(self, since: date, until: date) -> dict[str, dict[str, Any]]:
+        """Everyone with a device, and their open tasks that fall due around now."""
+        having_one = "user_id IN (SELECT user_id FROM push_devices)"
+        people: dict[str, dict[str, Any]] = {}
+        with self._connect() as conn:
+            for row in conn.execute("SELECT * FROM push_devices ORDER BY seen_at DESC").fetchall():
+                people.setdefault(row["user_id"], {"devices": [], "tasks": [], "preferences": {}})["devices"].append(dict(row))
+            if not people:
+                return {}
+            tasks = conn.execute(f"""SELECT * FROM tasks WHERE status = 'open' AND due_on <= ? AND {having_one}
+                                     AND (due_on >= ? OR repeats IS NOT NULL OR snoozed_until IS NOT NULL) ORDER BY due_on, due_time, created_at""",
+                                 (until.isoformat(), since.isoformat())).fetchall()
+            preferences = conn.execute(f"SELECT * FROM user_preferences WHERE {having_one}").fetchall()
+        for row in tasks:
+            if row["user_id"] in people:
+                people[row["user_id"]]["tasks"].append(dict(row))
+        for row in preferences:
+            if row["user_id"] in people:
+                people[row["user_id"]]["preferences"] = json.loads(row["payload_json"])
+        return people
+
+    def settle_task(self, task: dict[str, Any], until: datetime) -> bool:
+        """Mark a reminder as given. False if the task has changed since it was read, or someone else just did this."""
+        with self.transaction() as conn:
+            return conn.execute("""UPDATE tasks SET settled_until = ?, snoozed_until = NULL WHERE user_id = ? AND task_id = ? AND status = 'open'
+                                   AND COALESCE(settled_until, '') = ? AND COALESCE(snoozed_until, '') = ?
+                                   AND due_on = ? AND COALESCE(due_time, '') = ?""",
+                                (_to_iso_us(until), task["user_id"], task["task_id"], task["settled_until"] or "", task["snoozed_until"] or "",
+                                 task["due_on"], task["due_time"] or "")).rowcount > 0
+
+    def unsettle_task(self, task: dict[str, Any], until: datetime) -> None:
+        """Put a reminder back because it couldn't be sent, unless the task has changed meanwhile."""
+        with self.transaction() as conn:
+            conn.execute("UPDATE tasks SET settled_until = ?, snoozed_until = ? WHERE user_id = ? AND task_id = ? AND settled_until = ? AND snoozed_until IS NULL",
+                         (task["settled_until"], task["snoozed_until"], task["user_id"], task["task_id"], _to_iso_us(until)))
+
+    def answer_reminder(self, user_id: str, task_id: str, settled_until: datetime, again_at: Optional[datetime]) -> dict[str, Any]:
+        with self.transaction() as conn:
+            conn.execute("UPDATE tasks SET settled_until = ?, snoozed_until = ? WHERE user_id = ? AND task_id = ? AND status = 'open'",
+                         (_to_iso_us(settled_until), _to_iso_us(again_at) if again_at else None, user_id, task_id))
+        self.reminders_changed()
+        return self.get_task(user_id, task_id)
 
     # --- tune-up -------------------------------------------------------------
 

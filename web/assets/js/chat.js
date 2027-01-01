@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { NameForm } from "./account.js";
 import { Markdown } from "./markdown.js";
 import { modelName } from "./model.js";
+import { OfferNotifications } from "./reminders.js";
 import { Ring } from "./ring.js";
 import { Waiting } from "./tune.js";
 import { Button, Confirm, Dot, IconButton } from "./ui.js";
@@ -71,6 +72,7 @@ function Message({ m, app, last, onPick }) {
     ${asking && html`<${Clarify} options=${m.clarification.options} onPick=${onPick} />`}
     ${m.failed && html`<${Button} kind="outline" onClick=${m.retry}>Try again<//>`}
     ${m.truncated && last && html`<${Button} kind="outline" onClick=${() => app.send("Continue")}>Continue<//>`}
+    ${last && !m.pending && m.tools?.some((t) => t.name === "add_task" && t.status === "done") && html`<${OfferNotifications} app=${app} />`}
     <${Learned} learned=${m.learned} app=${app} />
     ${m.learned?.waiting?.length > 0 && html`<div class="ask"><h3>Shall I remember ${m.learned.waiting.length === 1 ? "this" : "these"}?</h3><${Waiting} items=${m.learned.waiting} app=${app} /></div>`}
     ${!m.pending && !m.failed && !m.clarification && html`<div class="msg-meta">

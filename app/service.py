@@ -21,6 +21,7 @@ from app.llm.personal import PersonalLLM
 from app.llm.providers import HOSTED, ListingError, chat_models, describe_providers, detect_provider, first_choices, list_models
 from app.memory.embeddings import HashingEmbedder, build_embedder
 from app.memory.engine import MemoryEngine
+from app.reminders import Reminders
 from app.storage.sqlite_repo import SQLiteMemoryRepository, open_repository
 
 log = logging.getLogger("harmony.service")
@@ -38,6 +39,7 @@ class Services:
     assistant: Assistant
     llm: object
     accounts: Optional[Accounts] = None
+    reminders: Optional[Reminders] = None
 
     def saved_key(self, provider: str, base_url: str = "") -> str:
         """The key already in use for this provider and address, so it need not be typed twice."""
@@ -145,6 +147,8 @@ class Services:
         self.engine.extraction_model = self.engine.reconciliation_model = self.assistant.response_model = None
 
     def close(self) -> None:
+        if self.reminders is not None:
+            self.reminders.close()
         self.engine.shutdown()
         connection = getattr(self.assistant.checkpointer, "conn", None)
         if connection is not None:
@@ -225,4 +229,4 @@ def build_services(cfg: Optional[Settings] = None, *, llm=None, embedder=None,
         Path(cfg.checkpoint_db_path).parent.mkdir(parents=True, exist_ok=True)
         checkpointer = sqlite_checkpointer(cfg.checkpoint_db_path)
     assistant = Assistant(engine, llm, checkpointer=checkpointer, response_model=cfg.llm_response_model or None)
-    return Services(cfg, repo, engine, assistant, llm, Accounts(repo) if cfg.accounts else None)
+    return Services(cfg, repo, engine, assistant, llm, Accounts(repo) if cfg.accounts else None, Reminders(repo))

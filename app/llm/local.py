@@ -12,7 +12,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Optional
 
-from app.agent.dates import OTHER_REPEAT, find_date, find_repeat, find_time, strip_date
+from app.agent.dates import OTHER_REPEAT, find_date, find_repeat, read_when, split_when, strip_date, take_time
 from app.agent.tools import ToolError, canonical_unit
 from app.llm.base import LLMUsage, ToolTurn
 from app.llm.local_extract import extract_facts, retracts
@@ -240,7 +240,7 @@ class LocalBrain:
         if repeat:
             text = strip_date(text, repeat)
         m = _REMIND_WHEN.search(text)
-        if m and (find_date(m["when"], date.today()) or find_time(m["when"], datetime.now())):
+        if m and read_when(m["when"], datetime.now()) != (None, None):
             when, body = m["when"], m["x"]
         elif m := _ADD_TASK.search(text):
             body = m["x"]
@@ -249,22 +249,23 @@ class LocalBrain:
         else:
             return None
         body = re.split(r"(?<=[.!?])\s+|\n", body.strip())[0].strip(" .!?\"'")
-        found = find_date(body, date.today())
-        if found:
-            when, body = body[found.start:found.end], strip_date(body, found) or body
-        elif not when and (time := find_time(body, datetime.now())):
-            when, body = body[time.start:time.end], (strip_date(body, time) or body) if time.relative else body
         body = re.sub(r"\s+(?:please|thanks)$", "", body, flags=re.I)
+        body, said = split_when(body, datetime.now())
+        when = f"{when} {said}".strip()
+        if (found := find_date(body, date.today())) and not find_date(when, date.today()):
+            when, body = f"{body[found.start:found.end]} {when}".strip(), strip_date(body, found) or body
+        shorter, label = take_time(body, datetime.now())
+        if label and read_when(when, datetime.now())[1] is None:
+            when, body = f"{when} {label}".strip(), shorter
         if not body:
             return None
         task = {"title": body[:1].upper() + body[1:]}
-        time = find_time(when, datetime.now())
-        if when and (time or find_date(when, date.today())):
-            task["due"] = when.strip()
-        if repeat and time and not find_date(when, date.today()):  # the time of day, from the first day it repeats on
-            task["due"] = f"{repeat.first.isoformat()} {time.label}"
+        if read_when(when, datetime.now()) != (None, None):
+            task["due"] = when
         if repeat:
-            task = {"due": repeat.first.isoformat(), **task, "repeats": repeat.repeats}
+            part = f" in the {repeat.part}" if repeat.part else ""
+            first = "" if find_date(when, date.today()) else f"{repeat.first.isoformat()} "
+            task |= {"due": f"{first}{task.get('due', '')}{part}".strip(), "repeats": repeat.repeats}
         return task
 
     @staticmethod

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
-from typing import Any, Literal, Optional, Union
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validator
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, ValidationError, model_validator
 
 from app.agent.curator import Curator
-from app.agent.dates import read_task
+from app.agent.dates import TaskWords, read_task
 from app.agent.tools import finish_task
 from app.api.demo import add_samples, remove_samples, sample_ids
+from app.api.reminders import with_reminders
 from app.llm.factory import DEFAULT_BASE_URLS
 from app.llm.personal import acting_for
 from app.llm.providers import ListingError, list_models
@@ -275,38 +276,43 @@ def dismiss(user_id: str, suggestion_id: str, svc: Services = Depends(get_servic
 # --- tasks -------------------------------------------------------------------
 
 Repeats = Literal["daily", "weekdays", "weekly", "fortnightly", "monthly"]
+ClockTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=240)
     due_on: Optional[date] = None
+    due_time: Optional[ClockTime] = None
     today: Optional[date] = None
+    utc_offset_min: Optional[int] = Field(default=None, ge=-840, le=840)  # where the person is, to read "in 2 hours"
     repeats: Optional[Repeats] = None
 
 
 class TaskEdit(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=240)
     due_on: Optional[date] = None
+    due_time: Optional[ClockTime] = None
     status: Optional[Literal["open", "done"]] = None
     repeats: Optional[Repeats] = None
     today: Optional[date] = None
 
 
 @router.get("/users/{user_id}/tasks")
-def list_tasks(user_id: str, svc: Services = Depends(get_services)) -> list[dict]:
-    return svc.repo.list_tasks(user_id, include_done=True)
+def list_tasks(user_id: str, zone: Optional[str] = Query(default=None, max_length=64), svc: Services = Depends(get_services)) -> list[dict]:
+    """With a time zone such as Europe/Lisbon, each task also says when its next reminder is (`remind_at`)."""
+    tasks = svc.repo.list_tasks(user_id, include_done=True)
+    return tasks if zone is None else with_reminders(svc, user_id, tasks, zone)
 
 
 @router.post("/users/{user_id}/tasks", status_code=201)
 def add_task(user_id: str, body: TaskIn, svc: Services = Depends(get_services)) -> dict:
-    """Accepts a date inside the title ("Call Ana next Friday") when `due_on` is not given."""
-    title, due_on, repeats = body.title.strip(), body.due_on, body.repeats
-    if due_on is None:
-        title, due_on, found = read_task(title, body.today or date.today())
-        repeats = repeats or found
-    if repeats and due_on is None:
-        due_on = body.today or date.today()
-    return svc.repo.add_task(user_id, title, due_on=due_on.isoformat() if due_on else None, repeats=repeats)
+    """Accepts a date and time inside the title ("Call Ana next Friday at 5pm") when `due_on` is not given."""
+    now = datetime.now() if body.utc_offset_min is None else datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=body.utc_offset_min)
+    now = datetime.combine(body.today or now.date(), now.time())
+    task = read_task(body.title, now) if body.due_on is None else TaskWords(body.title.strip(), body.due_on)
+    repeats, due_time = body.repeats or task.repeats, body.due_time or task.time
+    day = task.day or (now.date() if repeats or due_time else None)
+    return svc.repo.add_task(user_id, task.title, due_on=day.isoformat() if day else None, due_time=due_time, repeats=repeats)
 
 
 @router.patch("/users/{user_id}/tasks/{task_id}")
@@ -314,6 +320,8 @@ def edit_task(user_id: str, task_id: str, body: TaskEdit, svc: Services = Depend
     changes: dict[str, Any] = {k: v for k in ("title", "status") if (v := getattr(body, k)) is not None}
     if "due_on" in body.model_fields_set:
         changes["due_on"] = body.due_on.isoformat() if body.due_on else None
+    if "due_time" in body.model_fields_set:
+        changes["due_time"] = body.due_time
     if "repeats" in body.model_fields_set:
         changes["repeats"] = body.repeats
     if changes == {"status": "done"}:
