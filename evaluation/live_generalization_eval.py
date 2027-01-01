@@ -113,6 +113,16 @@ _TRUSTED_ID_COLS = frozenset({
 })
 
 
+def _without_ids(value: Any, key: str = "") -> Any:
+    """Blank the generated ids in a trace. Their random digits can look like a card number."""
+    if isinstance(value, dict):
+        return {k: _without_ids(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_ids(v, key) for v in value]
+    generated = key in _TRUSTED_ID_COLS or key in ("deleted_ids", "requested")
+    return "" if generated and isinstance(value, str) and _OPAQUE_UUID.fullmatch(value) else value
+
+
 def _strip_trusted_uuids(
     table: str,
     col: str,
@@ -134,6 +144,11 @@ def _strip_trusted_uuids(
             ])
             return json.dumps(meta, sort_keys=True)
         return text
+    if table == "traces" and col == "payload_json":
+        try:
+            return json.dumps(_without_ids(json.loads(text)), sort_keys=True)
+        except ValueError:
+            return text
     if table in ("checkpoints", "writes"):
         cleaned = text
         for id_col in ("checkpoint_id", "parent_checkpoint_id", "thread_id", "task_id"):

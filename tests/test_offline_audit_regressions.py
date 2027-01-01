@@ -403,6 +403,17 @@ def test_trusted_uuid_exemption_scope_in_sqlite_scanner(make_services, tmp_path)
     assert any(h.get("table") == "memories" and h.get("column") == "value" for h in hits)
 
 
+def test_an_id_that_looks_like_a_card_number_is_not_mistaken_for_one(tmp_path):
+    from app.storage.sqlite_repo import SQLiteMemoryRepository
+
+    repo, digits = SQLiteMemoryRepository(tmp_path / "m.db"), "12345678-1234-4123-8123-123456789012"
+    repo.save_trace("t1", "u", "t", {"message_id": digits, "retrieval": {"selected": [{"memory_id": digits}]}, "forget": {"deleted_ids": [digits]}})
+    assert _scan_sqlite_text(tmp_path / "m.db", []) == []
+    repo.save_trace("t2", "u", "t", {"message_id": "4111 1111 1111 1111"})
+    repo.save_trace("t3", "u", "t", {"note": digits})
+    assert len(_scan_sqlite_text(tmp_path / "m.db", [])) == 2
+
+
 def test_truncated_and_malformed_provider_responses_degrade_safely(tmp_path):
     payloads = [
         httpx.Response(200, json={
