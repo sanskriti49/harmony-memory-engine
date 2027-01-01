@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 
-from app.agent.dates import REPEATS, describe, find_date, find_repeat, next_due
+from app.agent.dates import REPEATS, describe, find_date, find_repeat, find_time, next_due
 from app.memory.embeddings import valid_content_vectors
 from app.memory.scope import key_phrase
 from app.memory.text import content_stems, overlap
@@ -38,6 +38,12 @@ class ToolContext:
     can_write: bool = True
     disabled: frozenset[str] = frozenset()  # switched off by the user
     used_memory_ids: list[str] = field(default_factory=list)
+    utc_offset_min: int = 0
+
+    @property
+    def local(self) -> datetime:
+        """The time where the person is."""
+        return self.now + timedelta(minutes=self.utc_offset_min)
 
 
 @dataclass(frozen=True)
@@ -106,13 +112,15 @@ def add_task(ctx: ToolContext, args: dict) -> dict:
     if repeats and repeats not in REPEATS:
         found = find_repeat(repeats, ctx.today)
         if found is None:
-            raise ToolError("A task can repeat daily, on weekdays, weekly or monthly.")
+            raise ToolError("A task can repeat daily, on weekdays, weekly, every 2 weeks or monthly.")
         repeats, due_on = found.repeats, found.first.isoformat()
     if args.get("due"):
-        found = find_date(str(args["due"]), ctx.today)
-        if found is None:
+        found, time = find_date(str(args["due"]), ctx.today), find_time(str(args["due"]), ctx.local)
+        if found is None and time is None:
             raise ToolError(f"Could not understand the date '{args['due']}'. Use YYYY-MM-DD.")
-        due_on = found.day.isoformat()
+        due_on = (found or time).day.isoformat()
+        if time and time.label.lower() not in title.lower():  # tasks are due on a day, so the title holds the time
+            title = f"{title} {time.label}"
     try:
         task = ctx.engine.repo.add_task(ctx.user_id, title, due_on=due_on or (ctx.today.isoformat() if repeats else None),
                                         source_thread_id=ctx.thread_id, repeats=repeats)
@@ -283,8 +291,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
     Tool("list_tasks", "List the user's tasks.",
          {"include_done": {"type": "boolean", "description": "Optional. Also return finished tasks"}}, list_tasks, "read"),
     Tool("add_task", "Save a reminder or to-do. Only when the user asks for one.",
-         {"title": _text("Short imperative title, without the date"),
-          "due": _text("Optional. Due date as YYYY-MM-DD or a phrase such as 'next Friday'"),
+         {"title": _text("Short imperative title, without the date. Keep any clock time in it, such as 'Call Ana at 17:00'"),
+          "due": _text("Optional. Due date as YYYY-MM-DD or a phrase such as 'next Friday' or 'in 2 hours'"),
           "repeats": {"type": "string", "enum": list(REPEATS), "description": "Optional. How often it comes back"}}, add_task, "write"),
     Tool("complete_task", "Mark an open task as done.", {"title": _text("Words from the task title")},
          complete_task, "write"),

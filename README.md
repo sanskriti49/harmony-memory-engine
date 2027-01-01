@@ -46,7 +46,7 @@ Try this:
 | **Chat** | Replies stream with live progress. The ring lights up the memories behind each reply. Its colour key shows what is known of each kind, and a card asks for one thing still missing. **Private chat** neither reads nor saves memories, and **Make off the record** forgets what a chat taught it. |
 | **Memory** | Every memory as a point on the ring, joined to the ones it relates to. Edit, restore an earlier version, add by hand, or export a "passport": a backup file plus a summary to paste into any other assistant. **Delete all** clears every memory and keeps your tasks and settings. |
 | **Languages** | Chat in any language your model knows. "Remember", "forget", "don't save this" and the privacy rules work in English, Hindi, Hinglish and Spanish. Memories are saved in English. |
-| **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday"), beside the dated memories coming up. |
+| **Tasks** | To-dos with dates written in plain words, including ones that repeat ("water the plants every Monday", "pay rent every 2 weeks") or have a time ("in 2 hours"), beside the dated memories coming up. |
 | **Tune-up** | A review agent finds memories that clash, repeat, or have gone stale, and proposes fixes. Nothing changes until you approve it. |
 | **Home page** | Scroll to see how it works. The ring in the logo grows and shows each step. Click the logo to come back to it. |
 | **Sidebar** | Pin, rename, delete and search chats, and tick off what is due next. Drag its edge to resize it, or press **Ctrl B** to shrink it to icons. The button beside the logo switches between light and dark. |
@@ -141,7 +141,8 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 
 - `POST /threads` — create a user-scoped thread
 - `POST /chat` — send a message (`user_id`, optional `thread_id`, `guest:true`) and receive reply, status, and `trace_id`
-- `POST /chat/stream` — the same turn as server-sent events: `step`, `recalled`, `tool`, `reply`, `learned`, `done`
+- `POST /chat/stream` — the same turn as server-sent events: `started`, `step`, `recalled`, `tool`, `reply`, `learned`, `done`. Send `turn_id` to be able to stop it, and `replaces` to try again after a failed reply
+- `POST /chat/stop` — stop the reply with that `turn_id`
 - `GET /users/{user_id}/threads?q=`, `GET /threads/{id}/messages` — list or search conversations held in process memory
 - `PATCH` and `DELETE /threads/{id}` — rename, pin or delete a conversation
 - `GET`, `PATCH`, `DELETE /users/{user_id}/preferences` — see, change or reset settings
@@ -160,7 +161,7 @@ Interactive documentation is at `/docs` while the server runs. The web app uses 
 - `GET /threads/{id}/clarification` — fetch active disambiguation options (`1..n`, `all`, `none`)
 - `POST /threads/{id}/memory-opt-out` — disable saving and delete conversation-provenance memories
 - `GET /users/{user_id}/memories` — list active user memories (`key`, `value`, `kind`, `revision`, `expires_at`, `applies_when`)
-- `DELETE /users/{user_id}/memories/{memory_id}` — delete one memory and retire matching short-term/queued state
+- `DELETE /users/{user_id}/memories/{memory_id}` — delete one memory and retire matching short-term/queued state; add `?keep_chats=true` (what Undo does) to leave chat text readable
 - `DELETE /users/{user_id}/memories` — erase all memories, tasks, settings and checkpoints for a user; add `?everything=false` to keep tasks and settings
 - `GET /users/{user_id}/traces/{trace_id}` — inspect retrieval scores, revisions, rejections, and job status
 - `GET /users/{user_id}/jobs` — inspect SQLite extraction job status (`pending`, `running`, `done`, `failed`, `cancelled`)
@@ -177,7 +178,7 @@ To run the tests on Postgres as well, set `TEST_DATABASE_URL` to the address of 
 
 On Windows, use `.\.venv\Scripts\python.exe`. Set `HF_HUB_OFFLINE=1` to use the already downloaded search model without a network.
 
-- **Offline tests:** **379 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. No model provider is called, and the search model must have been downloaded once.
+- **Offline tests:** **537 passed** (`pytest -q`), covering the engine, agent, API and privacy rules. GitHub runs them on SQLite and Postgres for every push. No model provider is called, and the search model must have been downloaded once.
 - **No sign-in:** profiles only separate data; they are not password protected. Harmony listens on this computer only, refuses requests made by other websites, and needs real authentication before it is shared, except as the public demo above. To reach it by a domain name, set `ALLOWED_HOSTS`.
 - **Chat text** is kept in process memory and clears on restart, along with chat names, pins and anything waiting for approval. Memories, tasks and settings are stored in `data/`, or in Postgres when `DATABASE_URL` is a Postgres address.
 - **Local latency (`all-MiniLM-L6-v2`, scripted reply, worker stopped on reply path):**

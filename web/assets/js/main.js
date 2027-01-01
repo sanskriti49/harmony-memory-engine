@@ -46,7 +46,7 @@ function App({ session: began }) {
   const [selected, setSelected] = useState(null), [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState(null);
-  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), checked = useRef(0), abort = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
+  const current = useRef(user.id), chatRef = useRef(chat), mapRef = useRef(map), sending = useRef(null), checked = useRef(0), active = useRef(null), prefsRef = useRef(prefs), place = useRef({ view, section });
   current.current = user.id;
   chatRef.current = chat;
   mapRef.current = map;
@@ -144,7 +144,7 @@ function App({ session: began }) {
   const patchMessage = (key, id, change) => setChat((c) => (c.key !== key ? c
     : { ...c, messages: c.messages.map((m) => (m.id === id ? { ...m, ...(typeof change === "function" ? change(m) : change) } : m)) }));
 
-  const send = async (text, label = text, into = chatRef.current) => {
+  const send = async (text, label = text, into = chatRef.current, replaces = null) => {
     const { key, threadId, guest, busy, messages: before } = into;
     if (busy || sending.current === key) return;
     if (looksLikeKey(text)) { setPastedKey(text.trim()); go("settings/model"); toast("That's an API key, so it wasn't sent as a message."); return; }
@@ -154,16 +154,20 @@ function App({ session: began }) {
     // The first message turns the welcome screen into a conversation, so that change is animated.
     if (before.length) begin(); else await new Promise((done) => { swap(() => { begin(); done(); }, "talk"); });
     const patch = (change) => patchMessage(key, bot, change);
-    const fail = (message) => patch({ pending: false, failed: true, text: message, retry: () => {
-      setChat((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== bot && m.id !== mine.id) })); setTimeout(() => sendRef.current(text, label));
-    } });
-    let answered = false;
-    const stopper = abort.current = new AbortController();
+    let answered = false, sent = null;
+    /** Send it again in place of the message that got no reply. */
+    const retry = () => {
+      setChat((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== bot && m.id !== mine.id) })); setTimeout(() => sendRef.current(text, label, chatRef.current, sent));
+    };
+    const fail = (message) => patch({ pending: false, failed: true, text: message, retry });
+    const stopper = new AbortController(), turn = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    active.current = { stopper, turn, patch };
     try {
       if (savedKey() && Date.now() - checked.current > 5 * 60e3) await checkModel();
       checked.current = Date.now();
-      await api.chat({ user_id: user.id, thread_id: threadId, message: text, guest }, (e) => {
-        if (e.type === "step" && STEPS[e.name]) patch({ status: STEPS[e.name] });
+      await api.chat({ user_id: user.id, thread_id: threadId, message: text, guest, turn_id: turn, ...(replaces ? { replaces } : {}) }, (e) => {
+        if (e.type === "started") { sent = e.message_id; setChat((c) => (c.key === key ? { ...c, threadId: e.thread_id } : c)); }
+        else if (e.type === "step" && STEPS[e.name]) patch({ status: STEPS[e.name] });
         else if (e.type === "tool") patch((m) => ({ status: TOOLS[e.name] || m.status, tools: [...(m.tools || []).filter((t) => !(t.name === e.name && t.status === "running")), { name: e.name, status: e.status }] }));
         else if (e.type === "recalled") patch({ recalled: e.memories });
         else if (e.type === "error") fail(e.message);
@@ -173,7 +177,7 @@ function App({ session: began }) {
           const known = mapRef.current.memories;
           setChat((c) => {
             if (c.key !== key) return c;
-            let messages = c.messages.map((m) => (m.id === bot ? { ...m, pending: false, text: e.reply || "", failed: e.status === "degraded", retry: () => sendRef.current(text, label), clarification: e.clarification,
+            let messages = c.messages.map((m) => (m.id === bot ? { ...m, pending: false, text: e.status === "stopped" ? "Stopped." : e.reply || "", stopped: e.status === "stopped", truncated: e.truncated, failed: e.status === "degraded", retry, clarification: e.clarification,
               recalled: [...(m.recalled || []), ...e.memory_ids.filter((x) => !m.recalled?.some((r) => r.memory_id === x))
                 .map((x) => known.find((k) => k.memory_id === x)).filter(Boolean).map((k) => ({ ...k, score: 0.5, reasons: ["looked_up"] }))] } : m));
             if (e.history_retired) {
@@ -186,7 +190,7 @@ function App({ session: began }) {
       }, stopper.signal);
       if (!answered) patch((m) => (m.failed ? {} : { pending: false, failed: true, text: "The reply was cut off. Please try again." }));
     } catch (e) {
-      if (stopper.signal.aborted) patch({ pending: false, text: "Stopped." });
+      if (stopper.signal.aborted) patch({ pending: false, stopped: true, text: "Stopped." });
       else if (!answered) fail(e.message);
     }
     setChat((c) => (c.key === key ? { ...c, busy: false } : c));
@@ -233,7 +237,13 @@ function App({ session: began }) {
     leaveKey: (now) => { forgetKey(); setModels([]); setModel(now); },
     flipTheme: () => swap(() => setTheme(dark ? "light" : "dark"), "theme"),
     setPrefs, setTheme, toggleSidebar, openThread, openPalette: () => { setMenu(false); setPalette(true); },
-    stop: () => abort.current?.abort(),
+    /** The server ends the turn and says so. If it can't be asked, stop listening instead. */
+    stop: async () => {
+      const { stopper, turn, patch } = active.current;
+      patch({ status: "Stopping" });
+      const ended = await api.stopReply(user.id, turn).catch(() => null);
+      if (!ended?.stopped) stopper.abort();
+    },
     resetPrefs: async () => { try { setPrefsState(await api.resetPrefs(user.id)); toast("Settings reset"); } catch (e) { toast(e.message); } },
     /** Send a saved prompt, or open it for editing if it has {blanks} to fill in. */
     runPrompt: (prompt) => { if (/\{[^{}\n]+\}/.test(prompt)) { setDraft(prompt); go("chat"); } else { go("chat"); sendRef.current(prompt); } },
@@ -253,7 +263,7 @@ function App({ session: began }) {
     forget: (id) => act(() => api.forget(user.id, id), "Forgotten").then((ok) => { if (ok) setChat((c) => (c.guest ? c : newChat())); return ok; }),
     undoLearning: (c) => (c.previous
       ? act(() => api.editMemory(user.id, c.memory_id, { expected_revision: c.revision, value: c.previous }), "Changed back")
-      : act(() => api.forget(user.id, c.memory_id), "Forgotten")),
+      : act(() => api.unlearn(user.id, c.memory_id), "Forgotten")),
     stopSaving: () => act(() => api.stopSaving(user.id, chat.threadId), "This chat is off the record", "all").then((ok) => ok && setChat((c) => ({ ...c, saving: false, messages: [{ id: nextId++, role: "notice", text: "This chat is off the record. What was said before has been forgotten." }] }))),
     forgetMemories: () => act(() => api.forgetMemories(user.id), "All memories deleted", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
     eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { store.drop("name"); setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),

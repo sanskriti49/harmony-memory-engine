@@ -42,7 +42,7 @@ export function dayLabel(iso) {
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
 }
 
-export const REPEATS = { daily: "Every day", weekdays: "Weekdays", weekly: "Every week", monthly: "Every month" };
+export const REPEATS = { daily: "Every day", weekdays: "Weekdays", weekly: "Every week", fortnightly: "Every 2 weeks", monthly: "Every month" };
 
 /** Memories expire at the end of their day, stored as the following midnight UTC. */
 export const lastDay = (expiresAt) => new Date(new Date(expiresAt).getTime() - 864e5).toISOString().slice(0, 10);

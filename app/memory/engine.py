@@ -38,6 +38,7 @@ from app.storage.sqlite_repo import (
 log = logging.getLogger("harmony.memory")
 
 MAX_EXISTING_IN_PROMPT = 12
+WORKERS = 4  # people learned from at the same time. One person's messages are always taken in order.
 
 
 def utcnow() -> datetime:
@@ -98,12 +99,14 @@ class MemoryEngine:
         self.stage_latency_ms: dict[str, list[float]] = {}
         self._work = threading.Condition()
         self._work_ready = False
-        self._work_active = False
-        self._worker: Optional[threading.Thread] = None
+        self._working = 0
+        self._claiming = threading.Lock()
+        self._busy_users: set[str] = set()
+        self._workers: list[threading.Thread] = []
         self._stop = threading.Event()
         self._user_locks = [threading.RLock() for _ in range(128)]
         if extraction_mode == "background" and start_worker:
-            self._start_worker()
+            self._start_workers()
 
     def user_lock(self, user_id: str):
         return self._user_locks[hash(user_id) % len(self._user_locks)]
@@ -339,7 +342,7 @@ class MemoryEngine:
             if not self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",)):
                 continue
             n += 1
-            if self.extraction_mode == "background" and self._worker is not None:
+            if self.extraction_mode == "background" and self._workers:
                 self._notify_worker()
             else:
                 self._run_job(job["job_id"])
@@ -350,7 +353,19 @@ class MemoryEngine:
             self._work_ready = True
             self._work.notify_all()
 
-    def _start_worker(self) -> None:
+    def _claim_job(self) -> Optional[tuple[str, str]]:
+        """Take the next job of someone who has none running."""
+        with self._claiming:
+            job = self.repo.next_pending_job(self._busy_users)
+            if job is not None:
+                self._busy_users.add(job[1])
+        return job
+
+    def _release(self, user_id: str) -> None:
+        with self._claiming:
+            self._busy_users.discard(user_id)
+
+    def _start_workers(self) -> None:
         for job in self.repo.jobs_with_status("failed"):
             if job["attempts"] < 3 and job["error"] != "source_unavailable":
                 self.repo.set_job_status(job["job_id"], "pending", only_if=("failed",))
@@ -365,9 +380,11 @@ class MemoryEngine:
                     if self._stop.is_set():
                         break
                     self._work_ready = False
-                    self._work_active = True
+                    self._working += 1
                 try:
-                    while not self._stop.is_set() and (job_id := self.repo.next_pending_job_id()) is not None:
+                    while not self._stop.is_set() and (job := self._claim_job()) is not None:
+                        job_id, user_id = job
+                        self._notify_worker()  # someone else may be waiting too
                         try:
                             self._run_job(job_id)
                         except Exception:
@@ -375,35 +392,39 @@ class MemoryEngine:
                             if self.repo.set_job_status(job_id, "failed", error="crash",
                                                         only_if=("pending", "running")):
                                 self.stats["jobs_failed"] += 1
+                        finally:
+                            self._release(user_id)
                 except sqlite3.Error:
                     log.warning("extraction storage temporarily unavailable")
                     if not self._stop.wait(0.2):
                         self._notify_worker()
                 finally:
                     with self._work:
-                        self._work_active = False
+                        self._working -= 1
                         self._work.notify_all()
 
-        self._worker = threading.Thread(target=loop, name="harmony-extractor", daemon=True)
-        self._worker.start()
+        self._workers = [threading.Thread(target=loop, name=f"harmony-extractor-{n}", daemon=True) for n in range(1, WORKERS + 1)]
+        for worker in self._workers:
+            worker.start()
 
     def flush(self) -> None:
-        """Wait for the background worker to drain pending work."""
-        if self._worker is not None:
+        """Wait for the background workers to drain pending work."""
+        if self._workers:
             with self._work:
-                self._work.wait_for(lambda: self._stop.is_set() or not (self._work_active or self._work_ready))
+                self._work.wait_for(lambda: self._stop.is_set() or not (self._working or self._work_ready))
 
     def shutdown(self) -> None:
         self._stop.set()
-        if self._worker is not None:
+        if self._workers:
             self._notify_worker()
-            self._worker.join()
+        for worker in self._workers:
+            worker.join()
 
     def delete_memories(self, user_id: str, memory_ids: list[str],
-                        requested_at: Optional[datetime] = None) -> list[str]:
+                        requested_at: Optional[datetime] = None, *, keep_chats: bool = False) -> list[str]:
         with self.user_lock(user_id):
             self.verdicts.pop(user_id, None)
-            return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow())
+            return self.repo.forget_memories(user_id, memory_ids, requested_at or utcnow(), keep_chats)
 
     def delete_every_memory(self, user_id: str) -> int:
         """Forget all memories, and the chat text they came from, but keep tasks and settings."""

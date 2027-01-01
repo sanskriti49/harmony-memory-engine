@@ -330,7 +330,9 @@ def test_background_job_cancelled_by_forget_that(make_services):
     s = make_services(mode="background")
     try:
         s.engine._stop.set()
-        s.engine._worker.join(timeout=2)
+        s.engine._notify_worker()
+        for worker in s.engine._workers:
+            worker.join(timeout=2)
         r = s.assistant.run_turn("u1", None, "I live in Pune", observed_at=at(0))
         s.assistant.run_turn("u1", r.thread_id, "don't remember that", observed_at=at(1))
         assert s.repo.jobs_with_status("cancelled")

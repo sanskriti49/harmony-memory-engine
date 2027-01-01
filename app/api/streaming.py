@@ -96,7 +96,7 @@ def stream_turn(svc: Services, run: Callable[[Callable[[dict], None]], Any], use
         else:
             result = payload
             yield _event({"type": "reply", **present(result)})
-    if result is not None and result.status in ("ok", "degraded") and result.saving_enabled:
+    if result is not None and result.trace_id and result.status in ("ok", "degraded", "stopped") and result.saving_enabled:
         for report in _wait_for_learning(svc, user_id, result.message_id, result.trace_id):
             yield ": keep-alive\n\n" if report is None else _event(
                 {"type": "learned", **describe_learning(svc, user_id, report)})

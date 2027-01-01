@@ -76,6 +76,8 @@ export const api = {
   addMemory: (user, body) => request("POST", `${u(user)}/memories`, body),
   editMemory: (user, id, body) => request("PATCH", `${u(user)}/memories/${e(id)}`, body),
   forget: (user, id) => request("DELETE", `${u(user)}/memories/${e(id)}`),
+  /** Take back something just learned. The chats it came from stay as they are. */
+  unlearn: (user, id) => request("DELETE", `${u(user)}/memories/${e(id)}?keep_chats=true`),
   forgetMemories: (user) => request("DELETE", `${u(user)}/memories?everything=false`),
   addSamples: (user) => request("POST", `${u(user)}/samples`),
   clearSamples: (user) => request("DELETE", `${u(user)}/samples`),
@@ -99,6 +101,8 @@ export const api = {
   review: (user, id, keep) => request("POST", `${u(user)}/reviews/${e(id)}`, { keep }),
   messages: (user, id) => request("GET", `/threads/${e(id)}/messages?user_id=${e(user)}`),
   stopSaving: (user, id) => request("POST", `/threads/${e(id)}/memory-opt-out`, { user_id: user }),
+
+  stopReply: (user, turn) => request("POST", "/chat/stop", { user_id: user, turn_id: turn }),
 
   /** Send a message and pass each server event to `onEvent` as it arrives. */
   async chat(body, onEvent, signal) {

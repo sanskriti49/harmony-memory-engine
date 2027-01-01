@@ -295,7 +295,7 @@ class DemoWorkspaces:
                 return "That's a lot of tries at once. Try again in a minute."
             if path in _MODEL and _over(visitor.keys, KEYS_PER_MINUTE, now):
                 return "That's a lot of models at once. Try again in a minute."
-            if path.startswith("/chat"):
+            if path.startswith("/chat") and path != "/chat/stop":
                 if _over(visitor.chats, CHATS_PER_MINUTE, now):
                     return "That's a lot of messages at once. Try again in a minute."
                 # Someone using their own key costs the demo nothing, so the shared daily limit skips them.

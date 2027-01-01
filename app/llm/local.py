@@ -9,10 +9,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Optional
 
-from app.agent.dates import find_date, find_repeat, strip_date
+from app.agent.dates import OTHER_REPEAT, find_date, find_repeat, find_time, strip_date
 from app.agent.tools import ToolError, canonical_unit
 from app.llm.base import LLMUsage, ToolTurn
 from app.llm.local_extract import extract_facts, retracts
@@ -34,6 +34,7 @@ _ADD_TASK = re.compile(
     r"add (?:a )?(?:task|to-?do|reminder)(?: to|:)?|(?:task|to-?do|reminder)\s*:)\s+(?P<x>.+)", re.I | re.S)
 _ADD_TASK_LIST = re.compile(r"\b(?:add|put)\s+(?P<x>.+?)\s+(?:to|on)\s+(?:my|the)\s+(?:to-?do(?: list)?|task list|tasks|list)\b(?P<rest>[^.!?]*)", re.I)
 _REMIND_WHEN = re.compile(r"\bremind me (?P<when>.{3,30}?) to (?P<x>.+)", re.I)
+_REMINDER = re.compile(r"\bremind me\b(?!\s+(?:what|who|where|when|which|why|how|of)\b)", re.I)
 _DONE = re.compile(r"\b(?:mark|tick off|check off|complete)\s+(?:the\s+)?(?:task\s+)?(?P<x>.+?)(?:\s+(?:as\s+)?(?:done|complete[d]?|finished))?\s*[.!]*$", re.I)
 _LIST_TASKS = re.compile(r"\b(?:my|open|the) (?:tasks?|to-?dos?|to-?do list|reminders?|list)\b|\bwhat do i (?:need|have) to do\b", re.I)
 _BRIEFING = re.compile(r"\b(?:brief me|briefing|plan my (?:day|week)|my (?:day|week)\b|catch me up|what['’]?s (?:coming up|next|on today)|"
@@ -239,7 +240,7 @@ class LocalBrain:
         if repeat:
             text = strip_date(text, repeat)
         m = _REMIND_WHEN.search(text)
-        if m and find_date(m["when"], date.today()):
+        if m and (find_date(m["when"], date.today()) or find_time(m["when"], datetime.now())):
             when, body = m["when"], m["x"]
         elif m := _ADD_TASK.search(text):
             body = m["x"]
@@ -251,12 +252,17 @@ class LocalBrain:
         found = find_date(body, date.today())
         if found:
             when, body = body[found.start:found.end], strip_date(body, found) or body
+        elif not when and (time := find_time(body, datetime.now())):
+            when, body = body[time.start:time.end], (strip_date(body, time) or body) if time.relative else body
         body = re.sub(r"\s+(?:please|thanks)$", "", body, flags=re.I)
         if not body:
             return None
         task = {"title": body[:1].upper() + body[1:]}
-        if when and find_date(when, date.today()):
+        time = find_time(when, datetime.now())
+        if when and (time or find_date(when, date.today())):
             task["due"] = when.strip()
+        if repeat and time and not find_date(when, date.today()):  # the time of day, from the first day it repeats on
+            task["due"] = f"{repeat.first.isoformat()} {time.label}"
         if repeat:
             task = {"due": repeat.first.isoformat(), **task, "repeats": repeat.repeats}
         return task
@@ -316,6 +322,9 @@ class LocalBrain:
                     "- answer questions about anything you've told me\n"
                     "- keep tasks, do maths, convert units and work out dates\n"
                     "- forget anything when you say \"forget that\"")
+        if _REMINDER.search(text) and not _REQUEST.search(text):
+            return ("I couldn't work out that reminder, so nothing was saved. Say what to do and when, "
+                    "such as \"Remind me to call Ana tomorrow\".")
         private = lexicon_categories(text)
         if private and lang != EN:
             return say(lang, "sensitive")
@@ -381,7 +390,9 @@ class LocalBrain:
             return f"{data['label']}." if days == 0 else f"{data['label']} is **{away}**."
         if name == "add_task":
             task = data["added"]
-            return f"Added to your tasks: **{task['title']}**" + (f", due {task['due']}" if task.get("due") else "") + self._repeating(task) + "."
+            return f"Added to your tasks: **{task['title']}**" + (f", due {task['due']}" if task.get("due") else "") + self._repeating(task) + "." + (
+                "" if task.get("repeats") or not OTHER_REPEAT.search(task["title"])
+                else " It won't come back by itself: I can repeat things daily, on weekdays, weekly, every 2 weeks or monthly.")
         if name == "complete_task":
             task = data["completed"]
             if task["status"] == "open":
@@ -399,6 +410,7 @@ class LocalBrain:
     @staticmethod
     def _repeating(task: dict) -> str:
         return {"daily": ", then every day", "weekdays": ", then every weekday", "weekly": ", then every week",
+                "fortnightly": ", then every 2 weeks",
                 "monthly": ", then every month"}.get(task.get("repeats", ""), "")
 
     @staticmethod

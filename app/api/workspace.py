@@ -266,7 +266,7 @@ def dismiss(user_id: str, suggestion_id: str, svc: Services = Depends(get_servic
 
 # --- tasks -------------------------------------------------------------------
 
-Repeats = Literal["daily", "weekdays", "weekly", "monthly"]
+Repeats = Literal["daily", "weekdays", "weekly", "fortnightly", "monthly"]
 
 
 class TaskIn(BaseModel):
