@@ -126,7 +126,9 @@ def test_flush_drains_pending_work_from_sqlite(make_services):
         first = svc.assistant.new_thread("reader")
         prior = svc.engine.record_message("reader", first, "user", "I drink oolong.")
         job = svc.repo.enqueue_job("reader", first, prior["message_id"])
-        svc.llm.add("extraction", extraction(prop(key="tea", value="Drinks oolong", evidence="drink oolong")))
+        tea = extraction(prop(key="tea", value="Drinks oolong", evidence="drink oolong"))
+        # Two people are learned from at once, so either may ask first.
+        svc.llm.add("extraction", *[lambda messages: tea if "oolong" in messages[-1]["content"] else extraction()] * 2)
         svc.assistant.run_turn("another", None, "I am picking a desk.")
         svc.engine.flush()
         assert svc.repo.get_job(job)["status"] == "done"
