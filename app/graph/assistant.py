@@ -60,6 +60,7 @@ class TurnContext:
     saving_enabled: bool = True
     utc_offset_min: int = 0
     emit: Callable[[dict[str, Any]], None] = lambda event: None
+    live: bool = False  # someone is watching the reply being written
     scratch: dict[str, Any] = field(default_factory=dict)
 
 
@@ -382,15 +383,15 @@ def generate_response(state: ThreadState, runtime: Runtime[TurnContext]) -> dict
                         can_write=c.saving_enabled and not declined, disabled=frozenset(prefs.disabled_tools),
                         utc_offset_min=c.utc_offset_min)
     try:
-        outcome = run_agent(c.llm, msgs, tools, model=c.response_model, emit=c.emit)
+        outcome = run_agent(c.llm, msgs, tools, model=c.response_model, emit=c.emit, live=c.live)
         reply = outcome.text
         c.scratch["agent_steps"] = outcome.steps
         c.scratch["truncated"] = outcome.truncated
         used_ids += [mid for mid in tools.used_memory_ids if mid not in used_ids]
         c.scratch["memory_prompt_chars"] = len(block) + len(note)
-    except TurnStopped:
-        reply = None
-        c.scratch["stopped"] = True
+    except TurnStopped as stop:
+        reply = stop.written or None  # what was already on screen stays, and the rest can be asked for
+        c.scratch["stopped"], c.scratch["truncated"] = True, bool(reply)
     except LLMError:
         reply = "Sorry, I couldn't generate a reply just now. Please try again."
         c.scratch["degraded"] = True
@@ -417,7 +418,7 @@ def finalize(state: ThreadState, runtime: Runtime[TurnContext]) -> dict:
     eng = c.engine
     reply = c.scratch.get("reply")
     stopped = bool(c.scratch.get("stopped"))
-    if stopped:
+    if stopped and not reply:
         reply = "[stopped before replying]"
     # An apology for a failed reply is shown but not kept, or the model would read it as part of the conversation.
     if reply is not None and not c.scratch.get("degraded") and not c.replay and (not is_injection_source(c.text)):
@@ -663,7 +664,7 @@ class Assistant:
                               msg["observed_at"], replay=replay, guest=guest, response_model=self.response_model,
                               saving_enabled=not (guest or no_store), utc_offset_min=utc_offset_min)
             if emit is not None:
-                ctx.emit = emit
+                ctx.emit, ctx.live = emit, True
             ctx.scratch["t0"] = t0
             snap = self.graph.get_state(cfg)
             if getattr(snap, "interrupts", None) and is_injection_source(text):

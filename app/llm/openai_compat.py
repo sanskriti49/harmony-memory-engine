@@ -10,6 +10,7 @@ import httpx
 
 from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, LLMUsage, ToolTurn
 from app.llm.budget import RequestBudget
+from app.llm.live import live_text, read_stream
 
 _KEY_SECRET_RX = re.compile(r"(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{8,}|sk-[0-9A-Za-z_-]{8,}|xai-\w{8,}|csk-\w{8,}|AQ\.[0-9A-Za-z_.-]{8,}|Bearer\s+\S+)")
 
@@ -148,7 +149,7 @@ class OpenAICompatibleProvider:
             self._drop(body, name)
         if model in self._roomy:
             self._make_room(body)
-        response = self._client.post("/chat/completions", json=body)
+        response = self._send(body)
         for _ in range(4):
             if response.status_code in (400, 422) and (name := self._refused_setting(body, response)):
                 dropped.add(name)
@@ -158,20 +159,32 @@ class OpenAICompatibleProvider:
                 self._make_room(body)
             else:
                 break
-            response = self._client.post("/chat/completions", json=body)
+            response = self._send(body)
         return response
+
+    def _send(self, body: dict[str, Any]) -> httpx.Response:
+        live = live_text()
+        if live is None or not body.get("stream"):
+            return self._client.post("/chat/completions", json=body)
+        with self._client.stream("POST", "/chat/completions", json=body) as response:
+            if response.status_code != 200 or "json" in response.headers.get("content-type", ""):
+                response.read()
+                return response
+            return read_stream(response.iter_lines(), live)
 
     @staticmethod
     def _refused_setting(body: dict[str, Any], response: httpx.Response) -> str:
         said = response.text[:4000].lower()
         if not _REFUSED.search(said):
             return ""
-        return next((name for name in ("reasoning_effort", "temperature", "max_completion_tokens", "max_tokens", "response_format")
+        return next((name for name in ("reasoning_effort", "temperature", "max_completion_tokens", "max_tokens", "response_format", "stream_options", "stream")
                      if name in body and re.search(rf"\b{name}\b", said)), "")
 
     @staticmethod
     def _drop(body: dict[str, Any], name: str) -> None:
         value = body.pop(name, None)
+        if name == "stream":  # OpenAI streams some models only to verified organisations
+            body.pop("stream_options", None)
         if value is not None and name.startswith("max_"):
             body["max_tokens" if name == "max_completion_tokens" else "max_completion_tokens"] = value
 
@@ -202,6 +215,8 @@ class OpenAICompatibleProvider:
         body[cap_name] = max_tokens
         if tools:
             body["tools"] = tools
+        if live_text() is not None and self.budget is None and not json_mode and response_schema is None:
+            body |= {"stream": True, "stream_options": {"include_usage": True}}
         if response_schema is not None:
             body["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": purpose, "strict": True, "schema": response_schema,

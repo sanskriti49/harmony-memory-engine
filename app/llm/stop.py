@@ -15,6 +15,8 @@ _stop: ContextVar[Optional[threading.Event]] = ContextVar("stop_turn", default=N
 class TurnStopped(Exception):
     """The person pressed Stop. Nothing went wrong."""
 
+    written = ""  # what they had already seen of the reply
+
 
 @contextmanager
 def stoppable(event: Optional[threading.Event]) -> Iterator[None]:
@@ -23,6 +25,13 @@ def stoppable(event: Optional[threading.Event]) -> Iterator[None]:
         yield
     finally:
         _stop.reset(token)
+
+
+def check_stopped() -> None:
+    """Called while a reply arrives, so the connection is closed and the provider stops writing."""
+    event = _stop.get()
+    if event is not None and event.is_set():
+        raise TurnStopped
 
 
 def until_stopped(call: Callable[[], T]) -> T:

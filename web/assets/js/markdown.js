@@ -1,4 +1,4 @@
-import { html } from "./lib.js";
+import { html, useMemo } from "./lib.js";
 
 /** A small Markdown subset rendered to elements, never to an HTML string, so replies can't inject markup. */
 const INLINE = /(`[^`\n]+`)|\*\*(.+?)\*\*|__(.+?)__|(?<![\w*])\*([^*\n]+)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -21,7 +21,21 @@ function inline(text) {
 const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 const BULLET = /^\s*[-*+]\s+(.*)$/, NUMBER = /^\s*\d+[.)]\s+(.*)$/;
 
-export function Markdown({ text }) {
+/** While a reply is being written its last line may stop inside bold text, code or a link. Close it, so the marks don't flash up. */
+function closed(text) {
+  const at = text.lastIndexOf("\n") + 1, inCode = (text.match(/^\s*```/gm) || []).length % 2;
+  if (inCode) return text;
+  let line = text.slice(at).replace(/\[([^\]\n]+)\]\([^)\s]*$/, "$1").replace(/(?<!\*)\*$/, "");
+  for (const mark of ["`", "**"]) if (line.split(mark).length % 2 === 0) line = line.endsWith(mark) ? line.slice(0, -mark.length) : line.trimEnd() + mark;
+  return text.slice(0, at) + line;
+}
+
+/** Unchanged messages keep their elements, so a long chat stays quick while the newest reply grows. */
+export function Markdown({ text, writing }) {
+  return useMemo(() => blocksOf(writing ? closed(text) : text), [text, writing]);
+}
+
+function blocksOf(text) {
   const lines = String(text || "").split("\n");
   const blocks = [];
   let i = 0;

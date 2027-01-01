@@ -9,7 +9,8 @@ from typing import Any, Callable, Optional
 
 from app.agent.tools import TOOLS, ToolContext, ToolError, available_tools
 from app.llm.base import LLMError, LLMInvalidOutputError, ToolTurn
-from app.llm.stop import until_stopped
+from app.llm.live import LiveText, showing
+from app.llm.stop import TurnStopped, until_stopped
 
 log = logging.getLogger("harmony.agent")
 
@@ -57,13 +58,24 @@ def _run_call(ctx: ToolContext, name: str, raw_arguments: str, offered: set[str]
 
 
 def run_agent(llm: Any, messages: list[dict[str, Any]], ctx: ToolContext, *,
-              model: Optional[str] = None, emit: Optional[Emit] = None) -> AgentResult:
+              model: Optional[str] = None, emit: Optional[Emit] = None, live: bool = False) -> AgentResult:
     """Let the model call tools for a few rounds, then return its final reply.
 
     Models without tool support answer directly. Raises LLMError only if no reply was produced,
-    or TurnStopped if the person stopped it.
+    or TurnStopped if the person stopped it. With `live`, text is emitted as the model writes it.
     """
     emit = emit or (lambda event: None)
+    shown = LiveText(emit) if live else None
+    try:
+        with showing(shown):
+            return _run(llm, messages, ctx, model, emit, shown)
+    except TurnStopped as stop:
+        stop.written = shown.text.strip() if shown else ""
+        raise
+
+
+def _run(llm: Any, messages: list[dict[str, Any]], ctx: ToolContext, model: Optional[str], emit: Emit,
+         shown: Optional[LiveText]) -> AgentResult:
     options = {"purpose": "response", "max_tokens": BUDGETED_REPLY_TOKENS if getattr(llm, "budget", None) else REPLY_TOKENS, "temperature": 0.3, "model": model}
     if not hasattr(llm, "tool_turn"):
         return AgentResult(until_stopped(lambda: llm.complete(messages, **options)))
@@ -92,6 +104,8 @@ def run_agent(llm: Any, messages: list[dict[str, Any]], ctx: ToolContext, *,
         if not turn.tool_calls:
             result.text, result.truncated = turn.text, turn.truncated
             return result
+        if shown:  # anything said before using a tool was thinking aloud
+            shown.restart()
         calls = turn.tool_calls[:MAX_CALLS_PER_ROUND]
         convo.append({"role": "assistant", "content": turn.text or "", "tool_calls": calls})
         for call in calls:
