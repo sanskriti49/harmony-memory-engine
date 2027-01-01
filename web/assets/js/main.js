@@ -10,6 +10,7 @@ import { MemoryView } from "./memory.js";
 import { TasksView } from "./tasks.js";
 import { TuneView } from "./tune.js";
 import { SettingsView } from "./settings.js";
+import { DueNow, disconnect, useDue, useNotifications } from "./reminders.js";
 import { Sidebar } from "./sidebar.js";
 import { Palette } from "./palette.js";
 import { IconButton } from "./ui.js";
@@ -22,7 +23,7 @@ let nextId = 1;
 const newChat = (guest = false) => ({ key: nextId++, threadId: null, messages: [], guest, saving: true, busy: false });
 const userId = (name) => name.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "me";
 const readPlace = () => { const [view, section = ""] = location.hash.slice(1).split("/"); return VIEWS[view] ? { view, section } : { view: view ? "chat" : "home", section: "" }; };
-const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], save_chats: false, accent: "ink",
+const DEFAULT_PREFS = { assistant_name: "Harmony", tone: "balanced", length: "balanced", instructions: "", learning: "auto", learn_kinds: [], disabled_tools: [], day_reminder: "09:00", save_chats: false, accent: "ink",
   text_size: "medium", density: "comfortable", start_view: "chat", nav_order: ["chat", "memory", "tasks", "tune"], nav_hidden: [], show_up_next: true, show_chats: true, shortcuts: [] };
 const COMMANDS = [
   { label: "Plan my day", prompt: "Plan my day" }, { label: "What do you remember about me?", prompt: "What do you remember about me?" },
@@ -230,6 +231,26 @@ function App({ session: began }) {
     } catch (e) { toast(e.message); }
   };
 
+  const notifications = useNotifications(user.id, toast);
+  const alarms = useDue(tasks, () => refresh("tasks"));
+  /** A notification was opened. It may be for another profile than the one on screen. */
+  const openReminder = (place) => {
+    const [, who, ids] = place.match(/^#remind\/([^/]*)\/(.*)$/) || [];
+    if (ids === undefined) { go("tasks"); return; }
+    const name = profiles.find((p) => userId(p) === decodeURIComponent(who));
+    if (name && name !== user.name) app.switchUser(name);
+    go("tasks");
+    setTimeout(() => alarms.open(ids.split(",").filter(Boolean)));
+  };
+  const openRef = useRef(openReminder);
+  openRef.current = openReminder;
+  useEffect(() => {
+    if (location.hash.startsWith("#remind/")) openRef.current(location.hash);
+    const heard = (e) => { if (e.data?.place) openRef.current(e.data.place); };
+    navigator.serviceWorker?.addEventListener("message", heard);
+    return () => navigator.serviceWorker?.removeEventListener("message", heard);
+  }, []);
+
   const callName = nameIn(map.memories);
   /** Someone else's data must never linger on screen, so changing who is signed in starts the page afresh. */
   const freshPage = (place) => { store.drop("profile", "profiles", "name"); location.hash = place; location.reload(); };
@@ -244,8 +265,9 @@ function App({ session: began }) {
       setSession((s) => ({ ...s, account, guest: false })); setAccountDialog(null); toast("Account created. Your memories, tasks and settings are saved to it.");
     },
     signIn: async (username, password) => { await api.signIn(username, password); freshPage("chat"); },
-    signOut: async () => { try { await api.signOut(); forgetKey(); freshPage("home"); } catch (e) { toast(e.message); } },
-    closeAccount: async (password) => { await api.closeAccount(password); forgetKey(); freshPage("home"); },
+    notifications, alarms,
+    signOut: async () => { try { await disconnect(user.id); await api.signOut(); forgetKey(); freshPage("home"); } catch (e) { toast(e.message); } },
+    closeAccount: async (password) => { await api.closeAccount(password); await disconnect(); forgetKey(); freshPage("home"); },
     callMe: async (name) => { const saved = await act(() => api.setName(user.id, name), callName ? "Saved" : null); if (saved) store.set("name", name); },
     addSamples: () => act(() => api.addSamples(user.id), null, "all"),
     clearSamples: () => act(() => api.clearSamples(user.id), "Sample data cleared", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
@@ -288,7 +310,7 @@ function App({ session: began }) {
       : act(() => api.unlearn(user.id, c.memory_id), "Forgotten")),
     stopSaving: () => act(() => api.stopSaving(user.id, chat.threadId), "This chat is off the record", "all").then((ok) => ok && setChat((c) => ({ ...c, saving: false, messages: [{ id: nextId++, role: "notice", text: "This chat is off the record. What was said before has been forgotten." }] }))),
     forgetMemories: () => act(() => api.forgetMemories(user.id), "All memories deleted", "all").then((ok) => { if (ok) { setSelected(null); setChat(newChat()); } }),
-    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { store.drop("name"); setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); } }),
+    eraseAll: () => act(() => api.forgetAll(user.id), "Everything has been erased", "all").then((ok) => { if (ok) { store.drop("name"); setSelected(null); setChat(newChat()); load(user.id, api.prefs, setPrefsState).catch(() => {}); notifications.sync(); } }),
     switchUser: (name) => {
       const next = [name, ...profiles.filter((p) => userId(p) !== userId(name))].slice(0, 12);
       setProfiles(next); store.set("profile", name);
@@ -297,7 +319,7 @@ function App({ session: began }) {
     },
   };
   const View = VIEWS[view];
-  const extras = html`${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
+  const extras = html`<${DueNow} app=${app} />${palette && html`<${Palette} app=${app} onClose=${() => setPalette(false)} />`}
     ${accountDialog && html`<${AccountDialog} app=${app} start=${accountDialog} onClose=${() => setAccountDialog(null)} />`}
     <div class=${cx("toasts", view === "chat" && "is-top")} role="status" aria-live="polite">${notice && html`<div class="toast" key=${notice.id}>${notice.text}</div>`}</div>`;
   if (view === "home") return html`<${HomeView} app=${app} />${extras}`;
@@ -312,5 +334,6 @@ function App({ session: began }) {
 
 const root = document.getElementById("app");
 const session = await firstSession;
+if (session.expired) disconnect(); // signed out from somewhere else, so this browser stops showing their reminders
 root.textContent = "";
 render(html`<${App} session=${session} />`, root);

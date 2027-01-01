@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agent.dates import find_time, next_due, read_task
+from app.agent.dates import TaskWords, find_time, next_due, read_task
 from app.llm.base import LLMInvalidOutputError, LLMUnavailableError, ToolTurn
 from app.llm.fallback import FallbackLLM
 from app.llm.local import LocalBrain
@@ -127,7 +127,7 @@ def test_other_numbers_are_not_times(text):
 def remind(web, text):  # noqa: F811
     answer = reply(say(web, text))["reply"]
     task = web.get("/users/u/tasks").json()[0]
-    return task["title"], task["due_on"], task["repeats"], answer
+    return task["title"], task["due_on"], task["repeats"], answer, task["due_time"]
 
 
 def test_reminders_with_a_time_are_saved(web):  # noqa: F811
@@ -135,24 +135,26 @@ def test_reminders_with_a_time_are_saved(web):  # noqa: F811
         return find_time(text, web.svc_now()).day.isoformat()
     from datetime import timezone
     web.svc_now = lambda: datetime.now(timezone.utc)
-    assert remind(web, "Remind me at 6pm to take the bins out")[:2] == ("Take the bins out at 6pm", due("at 6pm"))
+    title, day, _, answer, time = remind(web, "Remind me at 6pm to take the bins out")
+    assert (title, day, time) == ("Take the bins out", due("at 6pm"), "18:00") and "at 18:00" in answer
     web.delete("/users/u/memories")
-    title, day, _, _ = remind(web, "Remind me in 2 hours to stretch")
-    assert title.startswith("Stretch at ") and day == due("in 2 hours")
+    title, day, _, _, time = remind(web, "Remind me in 2 hours to stretch")
+    assert title == "Stretch" and day == due("in 2 hours") and time
     web.delete("/users/u/memories")
-    assert remind(web, "Remind me tomorrow at 5pm to call mum")[:2] == ("Call mum at 5pm", (web.svc_now().date() + timedelta(days=1)).isoformat())
+    title, day, _, _, time = remind(web, "Remind me tomorrow at 5pm to call mum")
+    assert (title, day, time) == ("Call mum", (web.svc_now().date() + timedelta(days=1)).isoformat(), "17:00")
     web.delete("/users/u/memories")
-    title, day, repeats, _ = remind(web, "Remind me every Monday at 8am to water the plants")
-    assert (title, repeats, date.fromisoformat(day).weekday()) == ("Water the plants at 8am", "weekly", 0)
+    title, day, repeats, _, time = remind(web, "Remind me every Monday at 8am to water the plants")
+    assert (title, repeats, date.fromisoformat(day).weekday(), time) == ("Water the plants", "weekly", 0, "08:00")
 
 
 def test_every_two_weeks_repeats_and_other_intervals_are_owned_up_to(web):  # noqa: F811
-    title, _, repeats, answer = remind(web, "Remind me to pay rent every 2 weeks")
+    title, _, repeats, answer, _ = remind(web, "Remind me to pay rent every 2 weeks")
     assert (title, repeats) == ("Pay rent", "fortnightly") and "every 2 weeks" in answer
     web.delete("/users/u/memories")
-    _, _, repeats, answer = remind(web, "Remind me to change the filter every 3 months")
+    _, _, repeats, answer, _ = remind(web, "Remind me to change the filter every 3 months")
     assert repeats is None and "won't come back by itself" in answer
-    assert read_task("Bins every other Monday", NOW.date()) == ("Bins", date(2027, 1, 4), "fortnightly")
+    assert read_task("Bins every other Monday", NOW) == TaskWords("Bins", date(2027, 1, 4), None, "fortnightly")
     assert next_due("fortnightly", date(2027, 1, 4), date(2027, 1, 4), date(2027, 1, 20)) == date(2027, 2, 1)
     assert web.post("/users/u/tasks", json={"title": "Bins", "repeats": "fortnightly"}).status_code == 201
 

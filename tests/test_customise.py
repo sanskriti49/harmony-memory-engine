@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -151,7 +151,8 @@ def test_chat_names_never_reach_the_disk(web):
     ("Buy milk", ("Buy milk", None, None)),
 ])
 def test_repeats_are_read_from_plain_words(text, expected):
-    assert read_task(text, date(2026, 12, 31)) == expected
+    task = read_task(text, datetime(2026, 12, 31, 14))
+    assert (task.title, task.day, task.repeats) == expected and task.time is None
 
 
 def test_next_date_skips_missed_ones_and_keeps_the_month_day():

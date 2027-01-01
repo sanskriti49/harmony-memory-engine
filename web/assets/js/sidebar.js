@@ -1,5 +1,6 @@
 import { html, useState, Icon, cx, dayLabel, daysFromToday, isoDay, store } from "./lib.js";
 import { api } from "./api.js";
+import { whenDue } from "./reminders.js";
 import { Brand } from "./logo.js";
 import { Button, Confirm, IconButton, Menu } from "./ui.js";
 
@@ -33,7 +34,7 @@ function UpNext({ app }) {
   if (!due.length) return null;
   return html`<section class="side-group"><h2>Up next</h2><ul>${due.map((t) => html`<li key=${t.task_id} class="next-task">
     <button type="button" class="tick" aria-label=${`Finish: ${t.title}`} title="Finish" onClick=${() => app.finishTask(t)}></button>
-    <button type="button" class="next-title" onClick=${() => app.go("tasks")}><span>${t.title}</span><small class=${cx(daysFromToday(t.due_on) < 0 && "is-late")}>${daysFromToday(t.due_on) < 0 ? "Was due " : ""}${dayLabel(t.due_on)}</small></button>
+    <button type="button" class="next-title" onClick=${() => app.go("tasks")}><span>${t.title}</span><small class=${cx(daysFromToday(t.due_on) < 0 && "is-late")}>${daysFromToday(t.due_on) < 0 ? "Was due " : ""}${whenDue(t)}</small></button>
   </li>`)}</ul></section>`;
 }
 

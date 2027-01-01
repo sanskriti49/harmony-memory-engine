@@ -57,6 +57,19 @@ function Learning({ app }) {
     <p class="hint-box">Health, money, religion, children's details and passwords are never saved, whatever you choose.</p>`;
 }
 
+function Reminders({ app }) {
+  const n = app.notifications, { prefs, setPrefs } = app, daily = !!prefs.day_reminder;
+  const why = n.needsInstall && !n.works ? "On an iPhone or iPad, first add Harmony to your Home Screen: open it in Safari, tap Share, then Add to Home Screen. Open it from there and turn this on."
+    : !n.works ? "This browser can't show notifications from this address. Reminders still appear while Harmony is open."
+      : n.blocked ? "Notifications from Harmony are blocked in this browser. Allow them in the site settings beside the address, then reload." : "";
+  return html`<div class="form">${why ? html`<p class="hint-box">${why}</p>` : html`<div class="switches"><${Switch} label="Notify me on this device" icon="bell" on=${n.on} onChange=${(on) => (on ? n.turnOn() : n.turnOff())}
+        hint="Shows a notification when something is due, even with Harmony's page closed" /></div>
+      ${n.on && html`<div><${Button} kind="outline" disabled=${n.busy} onClick=${n.test}>Send a test<//></div>`}`}</div>
+    <div class="form"><h3>Tasks without a time</h3><div class="switches"><${Switch} label="Remind me on the day" hint="Tasks with a time are always mentioned at that time" icon="calendar" on=${daily} onChange=${(on) => setPrefs({ day_reminder: on ? "09:00" : "" })} /></div>
+      ${daily && html`<label>Time of day<input id="day-reminder" type="time" required value=${prefs.day_reminder} onBlur=${(e) => { if (e.target.value && e.target.value !== prefs.day_reminder) setPrefs({ day_reminder: e.target.value }, "Saved"); }} /></label>`}</div>
+    <p class="hint-box">Harmony has to be running to send a notification. If its server was asleep, the reminder arrives when it wakes, up to a day late.</p>`;
+}
+
 const ACCENTS = [["ink", "Ink"], ["blue", "Blue"], ["violet", "Violet"], ["green", "Green"], ["rose", "Rose"], ["orange", "Orange"]];
 function Appearance({ app }) {
   const { prefs, setPrefs } = app;
@@ -129,6 +142,7 @@ export const SECTIONS = {
   assistant: { label: "Assistant", about: "Name, tone, reply length and standing instructions", View: Assistant },
   abilities: { label: "Abilities", about: "Choose which tools it may use on your behalf", View: Abilities },
   learning: { label: "Learning", about: "Decide what gets remembered, and when", View: Learning },
+  reminders: { label: "Reminders", about: "Notifications when something is due", View: Reminders },
   shortcuts: { label: "Shortcuts", about: "Save the prompts you use often", View: Shortcuts },
   appearance: { label: "Appearance", about: "Theme, accent colour, text size and spacing", View: Appearance },
   layout: { label: "Sidebar", about: "Arrange pages and choose what shows", View: Layout },

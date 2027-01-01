@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.api.demo import DemoWorkspaces, demo_settings, erase_guests, remove_demo_data
 from app.api.guard import SameSiteGuard
+from app.api.reminders import router as reminders_router
 from app.api.session import router as session_router
 from app.api.streaming import stream_turn
 from app.api.workspace import router as workspace_router
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
     if getattr(app.state, "services", None) is None:
         app.state.services = build_services(app.state.cfg, embedding_fallback=True)
     erase_guests(app.state.services)
+    app.state.services.reminders.start()
     try:
         yield
     finally:
@@ -303,6 +305,7 @@ def create_app(svc: Services | None = None) -> FastAPI:
     api.include_router(router)
     api.include_router(workspace_router)
     api.include_router(session_router)
+    api.include_router(reminders_router)
     if WEB_DIR.is_dir():
         api.mount("/assets", Assets(directory=WEB_DIR / "assets"), name="assets")
 
@@ -314,6 +317,11 @@ def create_app(svc: Services | None = None) -> FastAPI:
                 sources.insert(0, 'url(/assets/fonts/tomato-grotesk.woff2) format("woff2")')
             css = f'@font-face {{ font-family: "Tomato Grotesk"; src: {", ".join(sources)}; font-weight: 600 900; font-display: swap; }}'
             return Response(css, media_type="text/css", headers={"Cache-Control": "no-cache"})
+
+        @api.get("/sw.js", include_in_schema=False)
+        def service_worker() -> FileResponse:
+            """Served from the top so it covers the whole site."""
+            return FileResponse(WEB_DIR / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
         @api.get("/", include_in_schema=False)
         def web_app() -> FileResponse:

@@ -223,6 +223,8 @@ class Accounts:
         with self.repo.transaction() as conn:
             conn.execute("UPDATE accounts SET password = ? WHERE account_id = ?", (hashed, account_id))
             conn.execute("DELETE FROM sessions WHERE account_id = ?", (account_id,))
+            conn.execute("DELETE FROM push_devices WHERE user_id LIKE (SELECT 'demo-' || workspace || ? FROM accounts WHERE account_id = ?)",
+                         ("-%", account_id))  # a device that is signed out stops getting reminders
             return self._new_session(conn, account_id)
 
     def reset_password(self, username: str, new: str) -> None:

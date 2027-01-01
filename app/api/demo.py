@@ -47,7 +47,7 @@ KEYS_PER_MINUTE = 12
 SIGN_INS_PER_MINUTE = 12
 _KEY = re.compile(r"[A-Za-z0-9_-]{22,64}")
 _USER_PATH = re.compile(r"^/users/([^/]+)(/.*)?$")
-_OPEN = {"/", "/health", "/heading-font.css"}
+_OPEN = {"/", "/health", "/heading-font.css", "/sw.js"}
 _MODEL = ("/settings/model", "/settings/model/key")
 
 _MEMORIES = [

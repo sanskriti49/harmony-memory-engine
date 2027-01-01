@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 
-from app.agent.dates import REPEATS, describe, find_date, find_repeat, find_time, next_due
+from app.agent.dates import REPEATS, describe, find_date, find_repeat, first_day, next_due, read_when, take_time
 from app.memory.embeddings import valid_content_vectors
 from app.memory.scope import key_phrase
 from app.memory.text import content_stems, overlap
@@ -96,7 +96,7 @@ def _task_view(task: dict, today: date) -> dict:
     view = {"task_id": task["task_id"], "title": task["title"], "status": task["status"]}
     if task["due_on"]:
         due = date.fromisoformat(task["due_on"])
-        view |= {"due_on": task["due_on"], "due": describe(due, today),
+        view |= {"due_on": task["due_on"], "due": describe(due, today) + (f" at {task['due_time']}" if task["due_time"] else ""),
                  "overdue": task["status"] == "open" and due < today}
     if task.get("repeats"):
         view["repeats"] = task["repeats"]
@@ -107,26 +107,28 @@ def add_task(ctx: ToolContext, args: dict) -> dict:
     title = re.sub(r"\s+", " ", str(args.get("title") or "")).strip(" .")
     if not title:
         raise ToolError("The task needs a title.")
-    due_on = None
+    first, part = None, ""
     repeats = str(args.get("repeats") or "").lower() or None
     if repeats and repeats not in REPEATS:
         found = find_repeat(repeats, ctx.today)
         if found is None:
             raise ToolError("A task can repeat daily, on weekdays, weekly, every 2 weeks or monthly.")
-        repeats, due_on = found.repeats, found.first.isoformat()
-    if args.get("due"):
-        found, time = find_date(str(args["due"]), ctx.today), find_time(str(args["due"]), ctx.local)
-        if found is None and time is None:
-            raise ToolError(f"Could not understand the date '{args['due']}'. Use YYYY-MM-DD.")
-        due_on = (found or time).day.isoformat()
-        if time and time.label.lower() not in title.lower():  # tasks are due on a day, so the title holds the time
-            title = f"{title} {time.label}"
+        repeats, first, part = found.repeats, found.first, f"in the {found.part}" if found.part else ""
+    due = f"{args.get('due') or ''} {part}".strip()
+    day, time = read_when(due, ctx.local, first or (ctx.today if repeats else None))
+    if args.get("due") and day is None:
+        raise ToolError(f"Could not understand the date '{args['due']}'. Use YYYY-MM-DD, with HH:MM if there is a time.")
+    shorter, label = take_time(title, ctx.local)
+    if label and time in (None, read_when(f"{due} {label}", ctx.local, day)[1]):
+        title, (day, time) = shorter, read_when(f"{due} {label}", ctx.local, first or (ctx.today if repeats else None))
+    if repeats:
+        day = first_day(day, time, repeats, ctx.local)
     try:
-        task = ctx.engine.repo.add_task(ctx.user_id, title, due_on=due_on or (ctx.today.isoformat() if repeats else None),
+        task = ctx.engine.repo.add_task(ctx.user_id, title, due_on=day.isoformat() if day else None, due_time=time,
                                         source_thread_id=ctx.thread_id, repeats=repeats)
     except WriteRejectedError:
         raise ToolError("Not saved: tasks can't hold sensitive details such as health, money or passwords.") from None
-    return {"added": _task_view(task, ctx.today)}
+    return {"added": _task_view(task, ctx.today), "sends_notification": bool(day and ctx.engine.repo.devices(ctx.user_id))}
 
 
 def finish_task(repo: Any, user_id: str, task: dict, today: date) -> dict:
@@ -291,8 +293,8 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in (
     Tool("list_tasks", "List the user's tasks.",
          {"include_done": {"type": "boolean", "description": "Optional. Also return finished tasks"}}, list_tasks, "read"),
     Tool("add_task", "Save a reminder or to-do. Only when the user asks for one.",
-         {"title": _text("Short imperative title, without the date. Keep any clock time in it, such as 'Call Ana at 17:00'"),
-          "due": _text("Optional. Due date as YYYY-MM-DD or a phrase such as 'next Friday' or 'in 2 hours'"),
+         {"title": _text("Short imperative title, without the date or time"),
+          "due": _text("Optional. Date as YYYY-MM-DD, with the time if one was given, as in '2027-03-14 17:00', or a phrase such as 'next Friday at 5pm' or 'in 2 hours'"),
           "repeats": {"type": "string", "enum": list(REPEATS), "description": "Optional. How often it comes back"}}, add_task, "write"),
     Tool("complete_task", "Mark an open task as done.", {"title": _text("Words from the task title")},
          complete_task, "write"),

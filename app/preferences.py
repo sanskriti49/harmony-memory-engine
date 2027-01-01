@@ -45,6 +45,7 @@ class Preferences(BaseModel):
     learning: Literal["auto", "ask", "explicit"] = "auto"
     learn_kinds: list[Kind] = Field(default_factory=lambda: list(KINDS))
     disabled_tools: list[ToolName] = []
+    day_reminder: Annotated[str, StringConstraints(pattern=r"^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$")] = "09:00"  # for tasks without a time. Blank for none.
     save_chats: bool = False  # keep chat text in the database, so it outlasts a restart
 
     accent: Literal["ink", "blue", "violet", "green", "rose", "orange"] = "ink"
